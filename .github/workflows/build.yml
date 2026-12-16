@@ -40,16 +40,20 @@ jobs:
         run: |
           $version = "${{ github.ref_name }}"
           if ($version -eq "main") { $version = "dev" }
-          go build -ldflags "-H windowsgui -X main.clientVersion=$version" -o tamabox-client.exe .
-          if (-not (Test-Path tamabox-client.exe)) { throw "构建产物缺失" }
-          $hash = (Get-FileHash tamabox-client.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  tamabox-client.exe" | Out-File -FilePath tamabox-client.exe.sha256 -Encoding ascii
+          $asset = "tamabox-client-$version-go1.27.5.exe"
+          go build -ldflags "-H windowsgui -X main.clientVersion=$version" -o $asset .
+          if (-not (Test-Path $asset)) { throw "构建产物缺失" }
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
+          "$hash  $asset" | Out-File -FilePath "$asset.sha256" -Encoding ascii
+          "ASSET=$asset" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tamabox-client-${{ github.sha }}
-          path: tamabox-client.exe
+          name: ${{ env.ASSET }}
+          path: |
+            ${{ env.ASSET }}
+            ${{ env.ASSET }}.sha256
           if-no-files-found: error
 
       # 仅打 v* tag 时发布 GitHub Release，携带 exe 与 SHA-256 校验文件。
@@ -58,8 +62,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            tamabox-client.exe
-            tamabox-client.exe.sha256
+            ${{ env.ASSET }}
+            ${{ env.ASSET }}.sha256
+          body: |
+            ## 狼的提问箱桌面客户端 ${{ github.ref_name }}
+
+            - 编译工具链：**Go 1.27.5**（含 2026-12 安全修复）
+            - 目标平台：Windows x64 · WebView2
+            - 校验：下载后可用 `certutil -hashfile ${{ env.ASSET }} SHA256` 对比 `.sha256` 文件
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
