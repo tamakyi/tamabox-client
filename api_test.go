@@ -160,7 +160,7 @@ func TestLocalServerScanProfilesAndVersion(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	keyPath := filepath.Join(t.TempDir(), "狼的提问箱", "client.key")
+	keyPath := filepath.Join(t.TempDir(), "TamaBox", "client.key")
 	url, stop, err := startLocalServer(keyPath)
 	if err != nil {
 		t.Fatalf("start local server: %v", err)

@@ -10,7 +10,7 @@ import (
 )
 
 func TestProfileStoreMultiSiteRoundtrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "狼的提问箱", "client.key")
+	path := filepath.Join(t.TempDir(), "TamaBox", "client.key")
 	ps := &profileStoreFile{
 		Version: profilesFileVersion,
 		Active:  "site-a",

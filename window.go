@@ -11,7 +11,7 @@ type windowSizeConfig struct {
 	Height int `json:"height"`
 }
 
-// windowConfigPath 窗口尺寸配置与密钥文件放在同一目录（默认为 <配置目录>/狼的提问箱/window.json）。
+// windowConfigPath 窗口尺寸配置与密钥文件放在同一目录（默认为 <配置目录>/TamaBox/window.json）。
 func windowConfigPath(keyPath string) string {
 	return filepath.Join(filepath.Dir(keyPath), "window.json")
 }

@@ -26,7 +26,7 @@ const (
 // 启动时与站点 /api/v1/client/version 比较，提示更新或最低版本要求。
 var clientVersion = "1.0.0"
 
-const singleInstanceMutexName = `Local\WolfBoxDesktopClient`
+const singleInstanceMutexName = `Local\TamaBoxDesktopClient`
 
 type keyFile struct {
 	Version int    `json:"version"`
@@ -42,7 +42,7 @@ func defaultKeyPath() string {
 	if err != nil || dir == "" {
 		return "client.key"
 	}
-	return filepath.Join(dir, "狼的提问箱", "client.key")
+	return filepath.Join(dir, "TamaBox", "client.key")
 }
 
 func parseKeyFile(data []byte) (*keyFile, error) {

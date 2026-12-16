@@ -17,7 +17,7 @@ func clientHTTP() *http.Client {
 }
 
 func setClientHeaders(req *http.Request) {
-	req.Header.Set("User-Agent", "WolfBoxClient/"+clientVersion)
+	req.Header.Set("User-Agent", "TamaBoxClient/"+clientVersion)
 }
 
 type scanStartResult struct {

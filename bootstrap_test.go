@@ -77,7 +77,7 @@ func TestRenderBootstrapHTML(t *testing.T) {
 }
 
 func TestLocalServerResetClearsStaleKey(t *testing.T) {
-	keyPath := filepath.Join(t.TempDir(), "狼的提问箱", "client.key")
+	keyPath := filepath.Join(t.TempDir(), "TamaBox", "client.key")
 	key := &keyFile{Version: 1, Server: "https://box.example.com", Token: "tbk_old"}
 	if err := saveKeyFile(keyPath, key); err != nil {
 		t.Fatalf("save key: %v", err)
@@ -144,7 +144,7 @@ func TestLocalServerResetClearsStaleKey(t *testing.T) {
 }
 
 func TestLocalServerImportThenBootstrap(t *testing.T) {
-	keyPath := filepath.Join(t.TempDir(), "狼的提问箱", "client.key")
+	keyPath := filepath.Join(t.TempDir(), "TamaBox", "client.key")
 	url, stop, err := startLocalServer(keyPath)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -238,7 +238,7 @@ func TestLocalServerImportThenBootstrap(t *testing.T) {
 // 本地服务必须校验 Host 只能是 127.0.0.1/localhost + 实际端口，
 // 否则可读取引导页里的长期密钥或覆盖本地 key 文件。
 func TestLocalServerRejectsRebindHost(t *testing.T) {
-	keyPath := filepath.Join(t.TempDir(), "狼的提问箱", "client.key")
+	keyPath := filepath.Join(t.TempDir(), "TamaBox", "client.key")
 	key := &keyFile{Version: 1, Server: "https://box.example.com", Token: "tbk_secret"}
 	if err := saveKeyFile(keyPath, key); err != nil {
 		t.Fatalf("save key: %v", err)

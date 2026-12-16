@@ -16,7 +16,7 @@ import (
 
 const profilesFileVersion = 2
 
-// profileStoreFile 是本地密钥文件（默认 <配置目录>/狼的提问箱/client.key）的存储结构。
+// profileStoreFile 是本地密钥文件（默认 <配置目录>/TamaBox/client.key）的存储结构。
 // 版本 2 支持多站点/多账号配置；旧版单密钥 JSON（version=1）读取时会自动迁移为单站点配置。
 type profileStoreFile struct {
 	Version  int        `json:"version"`

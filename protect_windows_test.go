@@ -37,7 +37,7 @@ func TestDPAPIProtectRoundtrip(t *testing.T) {
 }
 
 func TestAcquireSingleInstance(t *testing.T) {
-	name := fmt.Sprintf(`Local\WolfBoxClientTest-%d`, time.Now().UnixNano())
+	name := fmt.Sprintf(`Local\TamaBoxClientTest-%d`, time.Now().UnixNano())
 	release, already, err := acquireSingleInstance(name)
 	if err != nil || already || release == nil {
 		t.Fatalf("first acquire: releaseNil=%v already=%v err=%v", release == nil, already, err)
