@@ -131,6 +131,7 @@ type trayController struct {
 	active       bool
 	closed       bool
 	hideNotified bool
+	pendingNav   string
 	localBase    string
 	navigate     func(string)
 	quit         func()
@@ -360,17 +361,34 @@ func (t *trayController) Close() {
 }
 
 func (t *trayController) notify(title, message string) {
+	t.notifyWithNavigate(title, message, "")
+}
+
+func (t *trayController) notifyWithNavigate(title, message, target string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.active {
 		return
 	}
+	t.pendingNav = target
 	data := t.data
 	data.uFlags = nifInfo
 	data.dwInfoFlags = niifInfo
 	copyUTF16(data.szInfoTitle[:], title)
 	copyUTF16(data.szInfo[:], message)
 	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&data)))
+}
+
+// handleBalloonClick 点击系统通知气泡：恢复主窗口；若通知关联了站内链接则同时跳转。
+func (t *trayController) handleBalloonClick() {
+	showWindowForeground(t.hwnd)
+	t.mu.Lock()
+	target := t.pendingNav
+	t.pendingNav = ""
+	t.mu.Unlock()
+	if target != "" && t.navigate != nil {
+		t.navigate(target)
+	}
 }
 
 func (t *trayController) hideToTray() {
@@ -440,8 +458,10 @@ func mainWindowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		switch msg {
 		case wmTrayCallback:
 			switch uint32(lParam & 0xFFFF) {
-			case wmLButtonUp, wmLButtonDb, ninBalloonUserClick:
+			case wmLButtonUp, wmLButtonDb:
 				showWindowForeground(hwnd)
+			case ninBalloonUserClick:
+				t.handleBalloonClick()
 			case wmRButtonUp, wmContextUp:
 				t.showMenu()
 			}
@@ -469,6 +489,12 @@ func mainWindowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 func notifyDesktop(title, message string) {
 	if t := currentTray(); t != nil {
 		t.notify(title, message)
+	}
+}
+
+func notifyDesktopWithClick(title, message, target string) {
+	if t := currentTray(); t != nil {
+		t.notifyWithNavigate(title, message, target)
 	}
 }
 

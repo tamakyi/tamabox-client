@@ -114,6 +114,7 @@ p{margin:8px 0}
 // externalLinksJS 注入到每个页面：跨域链接与 target=_blank 链接交给系统默认浏览器打开，
 // 同时把窗口尺寸变化上报给 Go 侧持久化（记住窗口大小）。
 const externalLinksJS = `(function () {
+  window.__tbDesktopClient = true;
   if (window.__tbClientHook) { return; }
   window.__tbClientHook = true;
   function openExt(href) {
@@ -193,6 +194,9 @@ func runGUI(debug bool, keyPath string) {
 			defer tray.Close()
 		}
 	}
+	// 轮询站点新提问：即使窗口已隐藏到托盘也照常运行，并通过系统通知气泡提醒。
+	poller := startNotificationPoller(keyPath)
+	defer poller.Stop()
 
 	w.Navigate(localURL)
 	w.Run()

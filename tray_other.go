@@ -11,4 +11,6 @@ func StartDesktopTray(hwnd uintptr, localBase string, navigate func(string), qui
 
 func notifyDesktop(title, message string) {}
 
+func notifyDesktopWithClick(title, message, target string) {}
+
 func showExistingInstanceWindow() bool { return false }
