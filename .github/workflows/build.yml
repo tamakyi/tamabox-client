@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -41,6 +41,8 @@ jobs:
           if ($version -eq "main") { $version = "dev" }
           go build -ldflags "-H windowsgui -X main.clientVersion=$version" -o tamabox-client.exe .
           if (-not (Test-Path tamabox-client.exe)) { throw "构建产物缺失" }
+          $hash = (Get-FileHash tamabox-client.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  tamabox-client.exe" | Out-File -FilePath tamabox-client.exe.sha256 -Encoding ascii
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -48,3 +50,15 @@ jobs:
           name: tamabox-client-${{ github.sha }}
           path: tamabox-client.exe
           if-no-files-found: error
+
+      # 仅打 v* tag 时发布 GitHub Release，携带 exe 与 SHA-256 校验文件。
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            tamabox-client.exe
+            tamabox-client.exe.sha256
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
