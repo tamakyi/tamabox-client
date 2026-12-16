@@ -1,0 +1,50 @@
+name: Build Client
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # WebView2 绑定走 CGO，需要 gcc。windows-latest 已预装 MinGW-w64
+      # (C:\mingw64\bin)，显式加入 PATH 并核验，避免 "exec: gcc: not found"。
+      - name: Ensure C compiler (MinGW)
+        shell: pwsh
+        run: |
+          "C:\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "C:\mingw64\bin;$env:PATH"
+          go env -w CGO_ENABLED=1
+          gcc --version
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}"
+          if ($version -eq "main") { $version = "dev" }
+          go build -ldflags "-H windowsgui -X main.clientVersion=$version" -o tamabox-client.exe .
+          if (-not (Test-Path tamabox-client.exe)) { throw "构建产物缺失" }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tamabox-client-${{ github.sha }}
+          path: tamabox-client.exe
+          if-no-files-found: error
