@@ -1,0 +1,3 @@
+// Windows 可执行文件资源：应用图标 + Common Controls v6 清单（TaskDialog 使用 v6 原生样式）
+1 ICON "logo.ico"
+1 24 "app.manifest"

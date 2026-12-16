@@ -189,7 +189,10 @@ func runGUI(debug bool, keyPath string) {
 		if tray, err := StartDesktopTray(hwnd, localURL, func(target string) {
 			w.Navigate(target)
 		}, func() {
+			maybeOfferDesktopShortcut(keyPath, hwnd)
 			w.Terminate()
+		}, func() {
+			maybeOfferDesktopShortcut(keyPath, hwnd)
 		}); err == nil && tray != nil {
 			defer tray.Close()
 		}

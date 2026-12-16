@@ -135,6 +135,7 @@ type trayController struct {
 	localBase    string
 	navigate     func(string)
 	quit         func()
+	onClose      func()
 }
 
 var (
@@ -270,7 +271,7 @@ func appendMenuString(hmenu uintptr, flags uintptr, id uintptr, text string) {
 }
 
 // StartDesktopTray 创建托盘图标并接管主窗口 WndProc（关闭/最小化改为隐藏到托盘）。
-func StartDesktopTray(hwnd uintptr, localBase string, navigate func(string), quit func()) (trayHandle, error) {
+func StartDesktopTray(hwnd uintptr, localBase string, navigate func(string), quit func(), onClose func()) (trayHandle, error) {
 	if hwnd == 0 {
 		return nil, errors.New("窗口句柄无效")
 	}
@@ -279,6 +280,7 @@ func StartDesktopTray(hwnd uintptr, localBase string, navigate func(string), qui
 		localBase: localBase,
 		navigate:  navigate,
 		quit:      quit,
+		onClose:   onClose,
 	}
 
 	smSmall := systemMetric(smCxSmIcon, 16)
@@ -467,6 +469,9 @@ func mainWindowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			}
 			return 0
 		case wmClose:
+			if t.onClose != nil {
+				t.onClose()
+			}
 			t.hideToTray()
 			return 0
 		case wmSysCommand:
