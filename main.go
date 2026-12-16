@@ -167,7 +167,8 @@ func runGUI(debug bool, keyPath string) {
 	width, height := loadWindowSize(winPath)
 	w.SetSize(width, height, webview.HintNone)
 
-	localURL, stop, err := startLocalServer(keyPath)
+	manager := newProfileManager(keyPath)
+	localURL, stop, err := startLocalServerWithManager(manager)
 	if err != nil {
 		w.SetHtml(errorPageHTML("启动本地引导服务失败：" + err.Error()))
 		w.Run()
@@ -198,11 +199,17 @@ func runGUI(debug bool, keyPath string) {
 		}
 	}
 	// 轮询站点新提问：即使窗口已隐藏到托盘也照常运行，并通过系统通知气泡提醒。
-	poller := startNotificationPoller(keyPath)
+	poller := startNotificationPoller(manager)
 	defer poller.Stop()
 
 	w.Navigate(localURL)
 	w.Run()
+}
+
+// shouldReleaseSingleInstance 仅在成功创建互斥量且本进程是首个实例时返回 true。
+// 已有实例时 acquireSingleInstance 返回 nil release，此时 defer 会 panic，必须跳过。
+func shouldReleaseSingleInstance(release func(), already bool, err error) bool {
+	return err == nil && !already && release != nil
 }
 
 func main() {
@@ -217,14 +224,14 @@ func main() {
 	}
 
 	release, already, err := acquireSingleInstance(singleInstanceMutexName)
-	if err == nil {
+	if shouldReleaseSingleInstance(release, already, err) {
 		defer release()
-		if already {
-			if !showExistingInstanceWindow() {
-				showMessageBox(appTitle, "狼的提问箱客户端已在运行。\n请切换到已打开的窗口。")
-			}
-			return
+	}
+	if already {
+		if !showExistingInstanceWindow() {
+			showMessageBox(appTitle, "狼的提问箱客户端已在运行。\n请切换到已打开的窗口。")
 		}
+		return
 	}
 
 	runGUI(*debug, *keyPath)

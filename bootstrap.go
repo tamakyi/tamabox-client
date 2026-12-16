@@ -499,6 +499,12 @@ func defaultScanDevice() string {
 }
 
 func startLocalServer(keyPath string) (string, func(), error) {
+	return startLocalServerWithManager(newProfileManager(keyPath))
+}
+
+// startLocalServerWithManager 允许调用方复用同一个 profileManager（例如后台通知轮询），
+// 使密钥失效重置在本地服务与轮询器之间共享同一份内存状态。
+func startLocalServerWithManager(manager *profileManager) (string, func(), error) {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return "", nil, err
@@ -511,7 +517,6 @@ func startLocalServer(keyPath string) (string, func(), error) {
 	origin := "http://" + ln.Addr().String()
 	resetPath := clientResetPathPrefix + nonce
 	recoverURL := origin + resetPath
-	manager := newProfileManager(keyPath)
 
 	renderPage := func(w http.ResponseWriter, page string, err error) {
 		if err != nil {

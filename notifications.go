@@ -17,6 +17,10 @@ import (
 // notificationPollInterval 客户端轮询新提问的间隔；服务端单端点限流 60 次/分钟。
 const notificationPollInterval = 10 * time.Second
 
+// errClientKeyInvalid 表示服务端明确判定当前设备密钥失效（401）。
+// 与普通网络错误区分：只有它能触发本地密钥重置，避免一次网络抖动误删用户密钥。
+var errClientKeyInvalid = errors.New("客户端密钥已失效或已撤销")
+
 type clientNotificationItem struct {
 	ID        uint   `json:"id"`
 	Content   string `json:"content"`
@@ -36,16 +40,16 @@ type notificationState struct {
 }
 
 type notificationPoller struct {
-	keyPath string
+	manager *profileManager
 	stopCh  chan struct{}
 	doneCh  chan struct{}
 	mu      sync.Mutex
 	states  map[string]notificationState
 }
 
-func startNotificationPoller(keyPath string) *notificationPoller {
+func startNotificationPoller(manager *profileManager) *notificationPoller {
 	p := &notificationPoller{
-		keyPath: keyPath,
+		manager: manager,
 		stopCh:  make(chan struct{}),
 		doneCh:  make(chan struct{}),
 		states:  make(map[string]notificationState),
@@ -80,8 +84,8 @@ func (p *notificationPoller) run() {
 }
 
 func (p *notificationPoller) pollOnce() {
-	key, err := loadKeyFile(p.keyPath)
-	if err != nil || key == nil {
+	key, _ := p.manager.Active()
+	if key == nil {
 		return
 	}
 	profileKey := strings.TrimSpace(key.ID)
@@ -100,6 +104,10 @@ func (p *notificationPoller) pollOnce() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	summary, err := pollClientNotifications(ctx, key.Server, key.Token, after)
+	if errors.Is(err, errClientKeyInvalid) {
+		p.handleInvalidKey(profileKey)
+		return
+	}
 	if err != nil || summary == nil {
 		return
 	}
@@ -140,6 +148,23 @@ func (p *notificationPoller) setState(key string, st notificationState) {
 	p.mu.Unlock()
 }
 
+// handleInvalidKey 处理服务端明确判定的密钥失效：清掉本地失效配置、通知用户，
+// 并移除该 profile 的轮询基线，使失效密钥不再被后续周期反复轮询。
+// 复用本地引导服务同一个 manager，保证内存状态与引导页一致。
+func (p *notificationPoller) handleInvalidKey(profileKey string) {
+	if err := p.manager.ResetActive(); err != nil {
+		return
+	}
+	p.mu.Lock()
+	delete(p.states, profileKey)
+	p.mu.Unlock()
+	if key, _ := p.manager.Active(); key == nil {
+		notifyDesktop(appTitle, "客户端登录已失效，请重新导入密钥或扫码登录。")
+	} else {
+		notifyDesktop(appTitle, "当前站点登录已失效，已切换到其他站点。")
+	}
+}
+
 func pollClientNotifications(ctx context.Context, server, token string, after *uint) (*clientNotificationSummary, error) {
 	server = strings.TrimRight(strings.TrimSpace(server), "/")
 	if server == "" || token == "" {
@@ -160,6 +185,9 @@ func pollClientNotifications(ctx context.Context, server, token string, after *u
 		return nil, errors.New("网络不可用或站点无法访问")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, errClientKeyInvalid
+	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("站点返回 HTTP %d", resp.StatusCode)
