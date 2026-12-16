@@ -566,6 +566,11 @@ func startLocalServer(keyPath string) (string, func(), error) {
 			http.Error(w, "reset failed", http.StatusInternalServerError)
 			return
 		}
+		if key, _ := manager.Active(); key == nil {
+			notifyDesktop(appTitle, "客户端密钥已失效，请重新导入密钥或扫码登录。")
+		} else {
+			notifyDesktop(appTitle, "当前站点登录已失效，已切换到其他站点。")
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})

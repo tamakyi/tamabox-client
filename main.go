@@ -154,6 +154,10 @@ const externalLinksJS = `(function () {
   window.addEventListener('load', reportSize);
 })();`
 
+type trayHandle interface {
+	Close()
+}
+
 func runGUI(debug bool, keyPath string) {
 	w := webview.New(debug)
 	defer w.Destroy()
@@ -179,6 +183,17 @@ func runGUI(debug bool, keyPath string) {
 	})
 	w.Init(externalLinksJS)
 
+	// 托盘与系统通知：关闭/最小化改为隐藏到托盘，托盘菜单可随时进入站点管理与添加站点页。
+	if hwnd := uintptr(w.Window()); hwnd != 0 {
+		if tray, err := StartDesktopTray(hwnd, localURL, func(target string) {
+			w.Navigate(target)
+		}, func() {
+			w.Terminate()
+		}); err == nil && tray != nil {
+			defer tray.Close()
+		}
+	}
+
 	w.Navigate(localURL)
 	w.Run()
 }
@@ -198,7 +213,9 @@ func main() {
 	if err == nil {
 		defer release()
 		if already {
-			showMessageBox(appTitle, "狼的提问箱客户端已在运行。\n请切换到已打开的窗口。")
+			if !showExistingInstanceWindow() {
+				showMessageBox(appTitle, "狼的提问箱客户端已在运行。\n请切换到已打开的窗口。")
+			}
 			return
 		}
 	}
