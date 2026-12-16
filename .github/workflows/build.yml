@@ -45,6 +45,11 @@ jobs:
           if (-not (Test-Path $asset)) { throw "构建产物缺失" }
           $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
           "$hash  $asset" | Out-File -FilePath "$asset.sha256" -Encoding ascii
+
+          # 固定名副本：配合 releases/latest/download/tamabox-client-latest.exe
+          # 提供永久不变的「最新版」直链；带版本号的文件名保留作归档。
+          Copy-Item $asset "tamabox-client-latest.exe"
+          "$hash  tamabox-client-latest.exe" | Out-File -FilePath "tamabox-client-latest.exe.sha256" -Encoding ascii
           "ASSET=$asset" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Upload artifact
@@ -52,8 +57,8 @@ jobs:
         with:
           name: ${{ env.ASSET }}
           path: |
-            ${{ env.ASSET }}
-            ${{ env.ASSET }}.sha256
+            *.exe
+            *.exe.sha256
           if-no-files-found: error
 
       # 仅打 v* tag 时发布 GitHub Release，携带 exe 与 SHA-256 校验文件。
@@ -64,12 +69,19 @@ jobs:
           files: |
             ${{ env.ASSET }}
             ${{ env.ASSET }}.sha256
+            tamabox-client-latest.exe
+            tamabox-client-latest.exe.sha256
           body: |
             ## 狼的提问箱桌面客户端 ${{ github.ref_name }}
 
             - 编译工具链：**Go 1.27.5**（含 2026-12 安全修复）
             - 目标平台：Windows x64 · WebView2
-            - 校验：下载后可用 `certutil -hashfile ${{ env.ASSET }} SHA256` 对比 `.sha256` 文件
+
+            **永远下载最新版**（固定直链，自动指向最新正式版）：
+            https://github.com/${{ github.repository }}/releases/latest/download/tamabox-client-latest.exe
+
+            校验文件：`tamabox-client-latest.exe.sha256`；下载后可用
+            `certutil -hashfile tamabox-client-latest.exe SHA256` 对比。
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

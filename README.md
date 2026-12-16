@@ -2,6 +2,15 @@
 
 基于 WebView2 的 Windows 桌面客户端，把 [TamaBox 提问箱](https://github.com/tamakyi/TamaBox) 的箱主后台装进一个独立窗口：常驻托盘、新提问系统通知、多站点管理，不必每次开浏览器登录。
 
+## 下载
+
+始终获取最新正式版（固定直链，自动指向最新 Release）：
+
+- 安装包：`https://github.com/tamakyi/tamabox-client/releases/latest/download/tamabox-client-latest.exe`
+- SHA-256 校验：同目录下 `tamabox-client-latest.exe.sha256`，下载后用 `certutil -hashfile tamabox-client-latest.exe SHA256` 对比。
+
+客户端内的更新提示链接由服务端 `[client] download_url` 配置，也可指向该直链。
+
 ## 功能
 
 - **免密常驻登录**：用长期设备密钥换取会话，密钥有效期与撤销由网站箱主后台控制。
