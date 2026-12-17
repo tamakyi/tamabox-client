@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -62,11 +63,12 @@ const (
 	tpmRightButton = 0x0002
 	tpmReturnCmd   = 0x0100
 
-	menuShow     = 1
-	menuHide     = 2
-	menuProfiles = 3
-	menuImport   = 4
-	menuExit     = 5
+	menuShow        = 1
+	menuHide        = 2
+	menuProfiles    = 3
+	menuImport      = 4
+	menuExit        = 5
+	menuCheckUpdate = 6
 )
 
 var (
@@ -121,21 +123,22 @@ type trayPoint struct {
 }
 
 type trayController struct {
-	mu           sync.Mutex
-	hwnd         uintptr
-	oldProc      uintptr
-	data         notifyIconData
-	icon         uintptr
-	smallIcon    uintptr
-	bigIcon      uintptr
-	active       bool
-	closed       bool
-	hideNotified bool
-	pendingNav   string
-	localBase    string
-	navigate     func(string)
-	quit         func()
-	onClose      func()
+	mu            sync.Mutex
+	hwnd          uintptr
+	oldProc       uintptr
+	data          notifyIconData
+	icon          uintptr
+	smallIcon     uintptr
+	bigIcon       uintptr
+	active        bool
+	closed        bool
+	hideNotified  bool
+	pendingNav    string
+	localBase     string
+	navigate      func(string)
+	quit          func()
+	onClose       func()
+	onCheckUpdate func()
 }
 
 var (
@@ -271,16 +274,17 @@ func appendMenuString(hmenu uintptr, flags uintptr, id uintptr, text string) {
 }
 
 // StartDesktopTray 创建托盘图标并接管主窗口 WndProc（关闭/最小化改为隐藏到托盘）。
-func StartDesktopTray(hwnd uintptr, localBase string, navigate func(string), quit func(), onClose func()) (trayHandle, error) {
+func StartDesktopTray(hwnd uintptr, localBase string, navigate func(string), quit func(), onClose func(), checkUpdate func()) (trayHandle, error) {
 	if hwnd == 0 {
 		return nil, errors.New("窗口句柄无效")
 	}
 	t := &trayController{
-		hwnd:      hwnd,
-		localBase: localBase,
-		navigate:  navigate,
-		quit:      quit,
-		onClose:   onClose,
+		hwnd:          hwnd,
+		localBase:     localBase,
+		navigate:      navigate,
+		quit:          quit,
+		onClose:       onClose,
+		onCheckUpdate: checkUpdate,
 	}
 
 	smSmall := systemMetric(smCxSmIcon, 16)
@@ -381,14 +385,21 @@ func (t *trayController) notifyWithNavigate(title, message, target string) {
 	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&data)))
 }
 
-// handleBalloonClick 点击系统通知气泡：恢复主窗口；若通知关联了站内链接则同时跳转。
+// handleBalloonClick 点击系统通知气泡：恢复主窗口；通知带有目标地址时跳转站内或打开外部链接。
 func (t *trayController) handleBalloonClick() {
 	showWindowForeground(t.hwnd)
 	t.mu.Lock()
 	target := t.pendingNav
 	t.pendingNav = ""
 	t.mu.Unlock()
-	if target != "" && t.navigate != nil {
+	if target == "" {
+		return
+	}
+	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+		_ = openExternalURL(target)
+		return
+	}
+	if t.navigate != nil {
 		t.navigate(target)
 	}
 }
@@ -416,6 +427,8 @@ func (t *trayController) showMenu() {
 	procAppendMenuW.Call(hmenu, mfSeparator, 0, 0)
 	appendMenuString(hmenu, mfString, menuProfiles, "管理站点 / 切换站点")
 	appendMenuString(hmenu, mfString, menuImport, "添加站点")
+	procAppendMenuW.Call(hmenu, mfSeparator, 0, 0)
+	appendMenuString(hmenu, mfString, menuCheckUpdate, "检查更新")
 	procAppendMenuW.Call(hmenu, mfSeparator, 0, 0)
 	appendMenuString(hmenu, mfString, menuExit, "退出")
 
@@ -446,6 +459,10 @@ func (t *trayController) showMenu() {
 		showWindowForeground(t.hwnd)
 		if t.navigate != nil {
 			t.navigate(t.localBase + "import")
+		}
+	case menuCheckUpdate:
+		if t.onCheckUpdate != nil {
+			t.onCheckUpdate()
 		}
 	case menuExit:
 		if t.quit != nil {
@@ -497,10 +514,12 @@ func notifyDesktop(title, message string) {
 	}
 }
 
-func notifyDesktopWithClick(title, message, target string) {
+func notifyDesktopWithClick(title, message, target string) bool {
 	if t := currentTray(); t != nil {
 		t.notifyWithNavigate(title, message, target)
+		return true
 	}
+	return false
 }
 
 // showExistingInstanceWindow 唤醒已运行实例（可能已隐藏到托盘），找到则返回 true。

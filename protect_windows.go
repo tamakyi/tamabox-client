@@ -144,6 +144,21 @@ func showMessageBox(title, text string) {
 	procUser32MessageBoxW.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(caption)), 0x40)
 }
 
+// confirmMessageBox 弹原生确认框，用户点「是」返回 true。
+func confirmMessageBox(title, text string) bool {
+	t, err := syscall.UTF16PtrFromString(text)
+	if err != nil {
+		return false
+	}
+	caption, err := syscall.UTF16PtrFromString(title)
+	if err != nil {
+		return false
+	}
+	// MB_YESNO | MB_ICONQUESTION
+	r, _, _ := procUser32MessageBoxW.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(caption)), 0x24)
+	return r == 6 // IDYES
+}
+
 // acquireSingleInstance 用命名互斥量保证同一用户会话只运行一个客户端实例。
 // 已存在实例时 already 为 true，调用方应提示并退出。
 func acquireSingleInstance(name string) (release func(), already bool, err error) {

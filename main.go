@@ -191,6 +191,7 @@ func runGUI(debug bool, keyPath string) {
 	w.Init(externalLinksJS)
 
 	// 托盘与系统通知：关闭/最小化改为隐藏到托盘，托盘菜单可随时进入站点管理与添加站点页。
+	checker := newUpdateChecker(manager)
 	if hwnd := uintptr(w.Window()); hwnd != 0 {
 		if tray, err := StartDesktopTray(hwnd, localURL, func(target string) {
 			w.Navigate(target)
@@ -199,13 +200,14 @@ func runGUI(debug bool, keyPath string) {
 			w.Terminate()
 		}, func() {
 			maybeOfferDesktopShortcut(keyPath, hwnd)
-		}); err == nil && tray != nil {
+		}, checker.CheckManual); err == nil && tray != nil {
 			defer tray.Close()
 		}
 	}
 	// 轮询站点新提问：即使窗口已隐藏到托盘也照常运行，并通过系统通知气泡提醒。
 	poller := startNotificationPoller(manager)
 	defer poller.Stop()
+	startStartupUpdateCheck(manager, keyPath)
 	assetSyncer := startStaticAssetSyncer(manager)
 	defer assetSyncer.Stop()
 

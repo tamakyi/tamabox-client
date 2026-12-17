@@ -27,11 +27,18 @@
   function storageSet(k, v) {
     try { window.localStorage.setItem(k, v); } catch (e) {}
   }
-  function toast(msg) {
+  function toast(msg, status, timeout) {
     if (!msg) return;
     if (window.UIkit && window.UIkit.notification) {
-      window.UIkit.notification({ message: msg, timeout: 2200 });
+      var opts = { message: msg, pos: 'top-center', timeout: timeout || 2600 };
+      if (status) opts.status = status;
+      window.UIkit.notification(opts);
+      return;
     }
+    if (status === 'danger') alert(msg);
+  }
+  function toastError(msg) {
+    toast(msg, 'danger', 5000);
   }
 
   var enabled = supported && window.Notification.permission === 'granted' && storageGet('tb_notify_enabled') !== '0';
@@ -148,7 +155,7 @@
     updateControls();
     if (v) {
       startPolling();
-      toast(i18n.enabled || '');
+      toast(i18n.enabled || '', 'success');
     } else {
       stopPolling();
       toast(i18n.disabled || '');
@@ -158,7 +165,7 @@
   function handleToggleClick(e) {
     if (e && e.preventDefault) e.preventDefault();
     if (!supported) {
-      alert(i18n.unsupported || '');
+      toastError(i18n.unsupported || '');
       return;
     }
     if (enabled) {
@@ -166,7 +173,7 @@
       return;
     }
     if (window.Notification.permission === 'denied') {
-      alert(i18n.denied || '');
+      toastError(i18n.denied || '');
       return;
     }
     if (window.Notification.permission === 'granted') {
@@ -175,7 +182,7 @@
     }
     window.Notification.requestPermission().then(function (perm) {
       if (perm === 'granted') setEnabled(true);
-      else alert(i18n.denied || '');
+      else toastError(i18n.denied || '');
     });
   }
 

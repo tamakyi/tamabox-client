@@ -1414,6 +1414,64 @@ a.tb-chip:hover {
       }
   }
 
+/* 全站轻提示：UIkit 3.3.3 默认通知是硬编码 #f8f8f8 灰块 + 1.25rem 字号，顶在左上角，
+   和站内「便签」提示条 / 弹窗不是同一套语言；深色模式下还会突然出现一块亮灰。
+   统一成与 .uk-alert 相同的语义底色 + 左侧竖线 + 2px 圆角，置顶居中放在导航下方。 */
+.uk-notification {
+    position: fixed;
+    top: 88px;
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    width: auto;
+    margin: 0;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 24px);
+    z-index: 1050;
+    box-sizing: border-box;
+}
+.uk-notification-message {
+    position: relative;
+    margin-left: auto;
+    margin-right: auto;
+    padding: 10px 14px;
+    background: var(--tb-surface-2);
+    color: var(--tb-text);
+    border: 1px solid var(--tb-border);
+    border-left: 3px solid var(--tb-text-muted);
+    border-radius: 2px;
+    box-shadow: var(--tb-shadow);
+    font-size: var(--tb-fs-md);
+    line-height: 1.6;
+    text-align: left;
+    cursor: pointer;
+    max-width: min(440px, calc(100vw - 24px));
+    overflow-wrap: anywhere;
+}
+.uk-notification-message-primary {
+    background: var(--tb-primary-weak);
+    color: var(--tb-primary);
+    border-left-color: var(--tb-primary);
+}
+.uk-notification-message-success {
+    background: var(--tb-success-weak);
+    color: var(--tb-success-text);
+    border-left-color: var(--tb-success-text);
+}
+.uk-notification-message-warning {
+    background: var(--tb-warn-weak);
+    color: var(--tb-warn-text);
+    border-left-color: var(--tb-warn-text);
+}
+.uk-notification-message-danger {
+    background: var(--tb-danger-weak);
+    color: var(--tb-danger-text);
+    border-left-color: var(--tb-danger-text);
+}
+@media (max-width: 640px) {
+    .uk-notification { top: 68px; max-width: calc(100vw - 20px); }
+    .uk-notification-message { max-width: calc(100vw - 20px); }
+}
 /* 页面级新增的 tab、纸条、按钮等动效未必会进上面那张白名单；
    系统开了“减少动态”时统一收敛到终态，避免只成功页安静、其余照常动画。 */
 @media (prefers-reduced-motion: reduce) {
