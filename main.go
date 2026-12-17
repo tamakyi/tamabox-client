@@ -160,7 +160,12 @@ type trayHandle interface {
 }
 
 func runGUI(debug bool, keyPath string) {
+	_ = prepareBaselineAssets()
+	if base, err := assetCacheBaseDir(); err == nil {
+		loadCachedAssetBundles(base)
+	}
 	w := webview.New(debug)
+	installLocalAssetInterceptor(w)
 	defer w.Destroy()
 	w.SetTitle(appTitle)
 	winPath := windowConfigPath(keyPath)
@@ -201,6 +206,8 @@ func runGUI(debug bool, keyPath string) {
 	// 轮询站点新提问：即使窗口已隐藏到托盘也照常运行，并通过系统通知气泡提醒。
 	poller := startNotificationPoller(manager)
 	defer poller.Stop()
+	assetSyncer := startStaticAssetSyncer(manager)
+	defer assetSyncer.Stop()
 
 	w.Navigate(localURL)
 	w.Run()

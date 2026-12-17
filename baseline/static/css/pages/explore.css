@@ -1,0 +1,405 @@
+/* 探索页：与首页/箱主页同一套编辑式骨架 —— 大标题、下划线页签、细线分隔的行。
+     原来这里是「卡片里再放卡片」：随机推荐一张卡、热门标签一张卡、投票面板又是一张卡，
+     连单条用户都是卡。现在全部拆掉，层级只由字号、细线和留白建立。 */
+  .tb-page.uk-container { max-width: 1040px; }
+  /* 站内公告条与本页同宽，否则顶部一窄一宽、同一条竖线错位 */
+  .tb-announce-wrap { max-width: 1040px; }
+
+  /* 通用截断工具（本页与卡片渲染脚本共用） */
+  .truncate {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .tb-explore { padding-bottom: 4px; }
+  .tb-explore h1 {
+    margin: 0;
+    font-size: clamp(28px, 3.6vw, 40px);
+    line-height: 1.14;
+    letter-spacing: -.035em;
+    font-weight: 800;
+    color: var(--tb-text);
+  }
+
+  /* 说明改成边注：左边一道细线。整块蓝底会把「探索」这个动作压到标题下面去 */
+  .tb-note {
+    margin: 18px 0 0;
+    max-width: 62ch;
+    padding-left: 16px;
+    border-left: 2px solid var(--tb-primary);
+    font-size: var(--tb-fs-md);
+    line-height: 1.9;
+    color: var(--tb-text-muted);
+  }
+  .tb-note p { margin: 0; }
+  .tb-note a { color: var(--tb-primary); }
+
+  /* 页签：下划线（与箱主页一致），不再用「胶囊里放一个白块」 */
+  .tb-tabs {
+    display: flex;
+    gap: 30px;
+    margin-top: 30px;
+    border-bottom: 1px solid var(--tb-border);
+  }
+  .tb-tab {
+    position: relative;
+    border: 0;
+    background: transparent;
+    padding: 0 0 13px;
+    font-size: var(--tb-fs-md);
+    color: var(--tb-text-muted);
+    cursor: pointer;
+    transition: color .18s ease;
+  }
+  .tb-tab:hover { color: var(--tb-text); }
+  .tb-tab.is-active { color: var(--tb-text); font-weight: 650; }
+  .tb-tab.is-active::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    background: var(--tb-text);
+  }
+  .tb-tab:focus-visible {
+    outline: 2px solid var(--tb-primary);
+    outline-offset: 3px;
+  }
+  .tb-panel[hidden] { display: none !important; }
+
+  /* 小节：标题压在一条粗线上，右侧挂低频动作 */
+  .tb-sec { margin-top: 38px; }
+  .tb-sec + .tb-sec { margin-top: 46px; }
+  .tb-sec-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 11px;
+    border-bottom: 1.5px solid var(--tb-text);
+  }
+  .tb-sec-head h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -.015em;
+    color: var(--tb-text);
+  }
+  .tb-sec-head p {
+    margin: 5px 0 0;
+    font-size: var(--tb-fs-xs);
+    line-height: 1.6;
+    color: var(--tb-text-muted);
+  }
+  /* 面板内的小标题（热门投票 / 全部投票）：小一号、灰一档，不抢主标题 */
+  .tb-subhead {
+    margin: 30px 0 12px;
+    font-size: var(--tb-fs-xs);
+    font-weight: 600;
+    letter-spacing: .1em;
+    color: var(--tb-text-muted);
+  }
+  /* 文字按钮：换一批 / 随机投票。描边胶囊在细线体系里太抢，退成带下划线的链接 */
+  .tb-shuffle {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    background: transparent;
+    padding: 0 0 2px;
+    color: var(--tb-primary);
+    font-size: var(--tb-fs-md);
+    cursor: pointer;
+    border-bottom: 1px solid transparent;
+    transition: border-color .18s ease;
+  }
+  .tb-shuffle:hover { border-bottom-color: var(--tb-primary); }
+  .tb-shuffle .uk-icon { transition: transform .5s ease; }
+  .tb-shuffle.is-spinning .uk-icon { transform: rotate(360deg); }
+
+  /* ── 随机推荐：两列紧凑行 ─────────────────────────────── */
+  /* 只在小节头下方和整块末尾画线：逐格画 border-top 时，两列之间会断开 44px，
+     而且第一行会和小节头那条 1.5px 的粗线叠在一起变成双线。 */
+  .tb-reco {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 44px;
+    border-bottom: 1px solid var(--tb-border);
+  }
+  .recommend-card {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 14px 0;
+    text-decoration: none;
+    color: inherit;
+  }
+  .recommend-card:hover { text-decoration: none; }
+  .recommend-card:hover .recommend-name { color: var(--tb-primary); }
+  .recommend-avatar {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    object-fit: cover;
+    flex: 0 0 auto;
+    background: var(--tb-surface-2);
+  }
+  .recommend-info { min-width: 0; }
+  .recommend-name {
+    font-size: var(--tb-fs-lg);
+    font-weight: 600;
+    color: var(--tb-text);
+    transition: color .15s ease;
+  }
+  .recommend-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    margin-top: 4px;
+  }
+
+  /* 标签全部退成纯文字：一屏十几二十个色块会把名字淹掉。
+     色相不再承担信息（它本来就是按下标轮换的装饰色），统一 # + 次要灰。 */
+  .recommend-tags .uk-label,
+  .tb-user-tags .uk-label {
+    background: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    color: var(--tb-text-muted) !important;
+    font-size: var(--tb-fs-xs);
+    line-height: 1.6;
+  }
+  .recommend-tags .uk-label::before,
+  .tb-user-tags .uk-label::before {
+    content: "#";
+    margin-right: 1px;
+    color: var(--tb-text-muted);
+    opacity: .5;
+  }
+  .recommend-tags .uk-text-muted,
+  .tb-user-tags .uk-text-muted { font-size: var(--tb-fs-xs); }
+
+  /* ── 热门标签 ─────────────────────────────────────────── */
+  .tb-tag-cloud {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    margin-top: 18px;
+  }
+  .tb-taglink {
+    font-size: var(--tb-fs-md);
+    color: var(--tb-primary);
+    text-decoration: none;
+    border-bottom: 1px solid transparent;
+    transition: color .16s ease, border-color .16s ease;
+  }
+  .tb-taglink:hover {
+    color: var(--tb-text);
+    border-bottom-color: var(--tb-text);
+    text-decoration: none;
+  }
+
+  /* ── 搜索：一条底线，不是一只带框的输入框 ───────────────── */
+  .tb-search {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 34px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--tb-border);
+    transition: border-color .18s ease;
+  }
+  .tb-search:focus-within { border-bottom-color: var(--tb-primary); }
+  .tb-search input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    padding: 6px 0;
+    font-size: var(--tb-fs-lg);
+    color: var(--tb-text);
+    outline: none;
+    box-shadow: none;
+  }
+  .tb-search input[type="text"]::placeholder { color: var(--tb-text-muted); }
+  .tb-search-go {
+    flex: 0 0 auto;
+    border: 0;
+    background: transparent;
+    padding: 4px;
+    color: var(--tb-text-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+  }
+  .tb-search-go:hover,
+  .tb-search-go:focus-visible { color: var(--tb-primary); }
+  .tb-sort {
+    flex: 0 0 auto;
+    border: 0;
+    background: transparent;
+    padding: 4px 0;
+    color: var(--tb-text-muted);
+    font-size: var(--tb-fs-md);
+    cursor: pointer;
+  }
+  .tb-sort:focus-visible { outline: 2px solid var(--tb-primary); outline-offset: 2px; }
+
+  /* ── 用户列表：一行一个，整行可点 ───────────────────────── */
+  .tb-user {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    column-gap: 18px;
+    align-items: start;
+    padding: 18px 0;
+    border-bottom: 1px solid var(--tb-border);
+    text-decoration: none;
+    color: inherit;
+    transition: background .16s ease;
+  }
+  .tb-user:hover {
+    background: var(--tb-surface-hover);
+    text-decoration: none;
+    color: inherit;
+  }
+  .tb-avatar {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    object-fit: cover;
+    background: var(--tb-surface-2);
+  }
+  .tb-user-name {
+    font-size: var(--tb-fs-lg);
+    font-weight: 600;
+    letter-spacing: -.01em;
+    color: var(--tb-text);
+    transition: color .15s ease;
+  }
+  .tb-user:hover .tb-user-name { color: var(--tb-primary); }
+  .tb-user-intro {
+    margin-top: 4px;
+    font-size: var(--tb-fs-md);
+    line-height: 1.7;
+    color: var(--tb-text-muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+  }
+  .tb-user-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    margin-top: 7px;
+  }
+
+  /* ── 翻页 ─────────────────────────────────────────────── */
+  .tb-pager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    margin: 32px 0 8px;
+    font-size: var(--tb-fs-md);
+  }
+  .tb-pager a {
+    color: var(--tb-text);
+    text-decoration: none;
+    border-bottom: 1px solid var(--tb-text);
+    padding-bottom: 1px;
+  }
+  .tb-pager a:hover {
+    color: var(--tb-primary);
+    border-bottom-color: var(--tb-primary);
+    text-decoration: none;
+  }
+  .tb-pager .is-disabled { color: var(--tb-text-muted); }
+  .tb-pager-pos {
+    color: var(--tb-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* .tb-empty 已在 base.css（管理页也用同一档空状态） */
+
+  /* ── 投票：热门两列、全部单列，都是细线行 ────────────────── */
+  /* 热门投票两列排，但只在整块上下各画一条线：两列里逐格画 border-top 时，
+     只剩一条数据的那一列会把线画到一半，看起来像坏掉了。 */
+  .hot-votes-list {
+    border-top: 1px solid var(--tb-border);
+    border-bottom: 1px solid var(--tb-border);
+  }
+  .tb-votes-hot {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 44px;
+  }
+  /* 只有一条热门投票时让它占满整行：留在左半列会让「去投票」悬在页面中间，
+     右边空半屏，看着像少了一条数据。 */
+  .hot-votes-list > a:only-child { grid-column: 1 / -1; }
+  .hot-vote-item,
+  .all-vote-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 15px 0;
+    text-decoration: none;
+    color: inherit;
+    transition: background .16s ease;
+  }
+  .hot-vote-item { padding: 16px 0; }
+  .all-vote-item { border-bottom: 1px solid var(--tb-border); }
+  .hot-vote-item:hover,
+  .all-vote-item:hover {
+    text-decoration: none;
+    color: inherit;
+  }
+  .all-vote-item:hover { background: var(--tb-surface-hover); }
+  .hot-vote-item:hover .hot-vote-title,
+  .all-vote-item:hover .hot-vote-title { color: var(--tb-primary); }
+  .hot-vote-content { min-width: 0; }
+  .hot-vote-title {
+    display: block;
+    overflow: hidden;
+    color: var(--tb-text);
+    font-size: var(--tb-fs-md);
+    font-weight: 600;
+    line-height: 1.5;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: color .15s ease;
+  }
+  .hot-vote-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 5px;
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-muted);
+  }
+  /* 题型退成灰字，和日期同档 —— 它不是标签，只是「这是什么形式」的说明 */
+  .tb-type {
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-muted);
+  }
+  .hot-vote-action {
+    flex: 0 0 auto;
+    color: var(--tb-primary);
+    font-size: var(--tb-fs-md);
+    white-space: nowrap;
+  }
+
+  @media (max-width: 760px) {
+    .tb-reco,
+    .tb-votes-hot { grid-template-columns: minmax(0, 1fr); }
+    .tb-explore h1 { font-size: 27px; }
+    .tb-user { grid-template-columns: 44px minmax(0, 1fr); column-gap: 14px; }
+    .tb-avatar { width: 44px; height: 44px; }
+    .tb-sec-head { flex-wrap: wrap; }
+  }

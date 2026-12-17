@@ -1,0 +1,281 @@
+/* 单题页：编辑式档案排版。把 uk-card 的白底/圆角/阴影全部拆掉，内容活在纸面上，
+     层级只由字号、细线和留白建立 —— 与首页 / 箱主页 / 探索页同一套。
+     全部规则限定在 .tb-qa 内，不影响删除确认下拉等 UIkit 自带浮层。 */
+  .tb-page.uk-container { max-width: 880px; }
+  .tb-announce-wrap { max-width: 880px; }
+
+  .tb-qa {
+    --tb-qa-label-w: 88px;
+    --tb-qa-gap: 26px;
+    padding: 42px 0 8px;
+  }
+  /* 套主题时整页有场景图，全透明的编辑式正文会和背景混成一色。
+     只在有主题时垫一层半透明纸面 + 模糊，默认外观仍保持通栏。 */
+  html[data-theme-style] .tb-qa {
+    margin-top: 24px;
+    padding: 34px 32px 12px;
+    background: var(--tb-surface);
+    border: 1px solid var(--tb-border);
+    border-radius: var(--tb-radius-sm);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+  .tb-qa-head .tb-eyebrow { margin-bottom: 14px; }
+  .tb-qa-headline {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 18px;
+  }
+  .tb-qa-headline h1 {
+    margin: 0;
+    font-size: clamp(38px, 5.5vw, 62px);
+    line-height: 1.05;
+    letter-spacing: -.045em;
+    font-weight: 800;
+    color: var(--tb-text);
+    font-variant-numeric: tabular-nums;
+  }
+  .tb-qa-headline time {
+    flex: 0 0 auto;
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .tb-qa-rule {
+    height: 2px;
+    margin-top: 18px;
+    background: var(--tb-text);
+  }
+
+  /* 提问 / 回答：左标签 + 右正文，与首页「栏目」行同一套栅格 */
+  .tb-qa .uk-card.uk-card-default {
+    /* base.css 对深色 .uk-card-default 有 !important 的 surface 底色，普通声明压不过，
+       必须同级还回去，否则深色主题下会浮出一块和页面割裂的亮矩形。 */
+    background: transparent !important;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .tb-qa .uk-card-header:not(.tb-qa-row) { padding: 0; border: 0; background: transparent; }
+  .tb-qa .tb-qa-row {
+    display: grid;
+    grid-template-columns: var(--tb-qa-label-w) minmax(0, 1fr);
+    gap: var(--tb-qa-gap);
+    align-items: start;
+    padding: 26px 0;
+    border: 0;
+    border-bottom: 1px solid var(--tb-border);
+    background: transparent;
+  }
+  /* UIkit 的 .uk-card-header / .uk-card-body 带清浮动用的 ::before / ::after，
+     它们在 grid 容器里会被当成真实 grid item 抢掉前两格 —— 实测结果是
+     标签落到第二列、正文被挤进第一列那 88px 里。必须隐藏伪元素并固定行列。 */
+  .tb-qa .tb-qa-row::before,
+  .tb-qa .tb-qa-row::after { content: none; display: none; }
+  .tb-qa .tb-qa-label { grid-column: 1; grid-row: 1; }
+  .tb-qa .tb-qa-body { grid-column: 2; grid-row: 1; }
+  .tb-qa .tb-qa-label {
+    padding-top: 5px;
+    font-size: var(--tb-fs-xs);
+    font-weight: 600;
+    letter-spacing: .08em;
+    color: var(--tb-text-muted);
+  }
+  .tb-qa .tb-qa-body { min-width: 0; font-size: var(--tb-fs-lg); line-height: 1.9; }
+  .tb-qa .tb-qa-body .md-body { font-size: inherit; line-height: inherit; }
+  .tb-qa .tb-qa-by {
+    margin: 18px 0 0;
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-muted);
+    text-align: right;
+  }
+
+  /* 其余区块：细线分隔，不再是卡片里一块带 padding 的白板 */
+  .tb-qa .uk-card-body:not(.tb-qa-row),
+  .tb-qa .uk-card-footer {
+    padding: 22px 0;
+    border: 0;
+    border-top: 1px solid var(--tb-border);
+    background: transparent;
+  }
+  .tb-qa .uk-divider-icon { display: none; }
+  .tb-qa hr { border: 0; border-top: 1px solid var(--tb-border); }
+
+  /* 按钮：主操作墨色实心，其余一律中性描边 */
+  .tb-qa .uk-button { border-radius: 2px; text-transform: none; }
+  .tb-qa .uk-button-default {
+    background: transparent;
+    border: 1px solid var(--tb-border);
+    color: var(--tb-text-secondary);
+  }
+  .tb-qa .uk-button-default:hover { color: var(--tb-primary); border-color: var(--tb-primary); }
+  .tb-qa .uk-button-primary {
+    background: var(--tb-text);
+    border-color: var(--tb-text);
+    color: var(--tb-bg);
+  }
+  .tb-qa .uk-button-primary:hover { opacity: .86; }
+  .tb-qa .uk-button-danger {
+    background: transparent;
+    border: 1px solid var(--tb-danger-text);
+    color: var(--tb-danger-text);
+  }
+  .tb-qa .uk-button-link { color: var(--tb-primary); }
+  /* 删除确认是 UIkit 浮层，得留自己的底，否则透明后和正文叠在一起 */
+  .tb-qa .uk-dropbar .uk-card-default {
+    background: var(--tb-surface);
+    border: 1px solid var(--tb-border);
+    padding: 16px;
+  }
+
+  /* 输入：裸底线，不用带框输入框。
+     base.css 对深色 .uk-textarea/.uk-select 有 3 条 !important（底色/字色/边框色），
+     选择器是 html[data-theme="dark"] .uk-textarea (0,2,1)；这里必须用更高特异性
+     同级还回去，否则深色主题下输入框会变成一整块灰板（箱主页踩过同一个坑）。 */
+  /* 答题区必须有明确的「可输入」边界：只留一条底线时，输入框和纸面完全融在一起，
+     用户找不到落笔的位置（实测反馈）。改为整框描边 + 浅底 + 内缩留白，
+     与提问框那种「纸条」区分开：纸条是交互入口，这里是书写区。 */
+  .tb-qa .uk-card .uk-textarea {
+      border: 1px solid var(--tb-border);
+      border-radius: 2px;
+      background: var(--tb-surface-2) !important;
+      color: var(--tb-text) !important;
+      box-shadow: inset 0 1px 2px rgba(20, 22, 26, .04);
+      padding: 12px 14px;
+      line-height: 1.8;
+      transition: border-color .18s ease, background-color .18s ease;
+  }
+  .tb-qa .uk-card .uk-textarea::placeholder { color: var(--tb-text-muted); }
+  .tb-qa .uk-card .uk-textarea:focus {
+      border-color: var(--tb-text);
+      background: var(--tb-surface) !important;
+      box-shadow: inset 0 1px 2px rgba(20, 22, 26, .04);
+  }
+  .tb-qa .uk-card .uk-select {
+      border: 0;
+      border-bottom: 1px solid var(--tb-border);
+      background: transparent !important;
+      color: var(--tb-text) !important;
+      box-shadow: none;
+      padding: 8px 0;
+      line-height: 1.8;
+  }
+  .tb-qa .uk-card .uk-select:focus { border-bottom-color: var(--tb-primary); box-shadow: none; }
+  html[data-theme="dark"] .tb-qa .uk-card .uk-textarea {
+      background-color: var(--tb-surface-2) !important;
+      border-color: var(--tb-border) !important;
+      color: var(--tb-text) !important;
+  }
+  html[data-theme="dark"] .tb-qa .uk-card .uk-textarea:focus {
+      background-color: var(--tb-surface) !important;
+      border-color: var(--tb-text) !important;
+  }
+  html[data-theme="dark"] .tb-qa .uk-card .uk-select {
+      background-color: transparent !important;
+      border-color: transparent !important;
+      border-bottom-color: var(--tb-border) !important;
+  }
+  html[data-theme="dark"] .tb-qa .uk-card .uk-select:focus {
+      border-bottom-color: var(--tb-primary) !important;
+  }
+  .tb-qa .tb-img-uploader { background: transparent; border-top: 1px dashed var(--tb-border); }
+
+  /* 追问：细线引文，不做卡片 */
+  .tb-qa .tb-followup-card {
+    border: 0;
+    border-left: 2px solid var(--tb-primary);
+    border-radius: 0;
+    background: transparent;
+    padding: 2px 0 2px 16px;
+    margin-bottom: 20px;
+  }
+  .tb-qa .tb-followup-card h5 { font-size: var(--tb-fs-lg); font-weight: 650; margin: 0 0 8px; }
+
+  /* 动作区统一拉回与「提问/回答」标签同一条竖线：正文在 grid 第二列，
+     不拉回来的话分享按钮从 x=114 起、删除从 x=0 起、底部链接又居中，
+     一屏按钮各占一个起点，看起来就是散的。右端动作靠 margin-left:auto 对齐。
+     窄屏 grid 收成单列时第二列本就贴左边，必须把负 margin 清零。 */
+  .tb-qa .tb-qa-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 20px;
+    margin-left: calc(-1 * (var(--tb-qa-label-w) + var(--tb-qa-gap)));
+  }
+  /* 访客视角只有「分享 / 举报」两个按钮，没有右侧的更新回答可对齐，
+     左对齐会在右边留一大块空白；这两种按钮改为整行居中。 */
+  .tb-qa .tb-qa-actions.is-centered {
+    justify-content: center;
+    margin-left: 0;
+  }
+  .tb-qa-actions-right { margin-left: auto; }
+  .tb-qa .uk-card-footer { display: flow-root; }
+  /* 阅读状态是一条独立说明，居中才不会和左右对齐的动作栏抢起点。
+     uk-padding-remove-top 带 !important 把上留白压成 0，已读会贴着上面的细线；
+     补回与下方等距的 padding，让它在上下两条细线正中。 */
+  .tb-qa .tb-qa-read-state {
+    padding-top: 22px !important;
+    text-align: center;
+  }
+  .tb-qa .tb-qa-read-state > div {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .tb-qa-state-tag {
+    padding: 2px 9px;
+    border: 1px solid var(--tb-success-text);
+    border-radius: 2px;
+    background: var(--tb-success-weak);
+    color: var(--tb-success-text);
+    font-size: var(--tb-fs-xs);
+    font-weight: 600;
+    line-height: 1.7;
+    white-space: nowrap;
+  }
+  .tb-qa .tb-qa-foot-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    clear: both;
+    margin-top: 26px;
+  }
+  .tb-foot-sep { margin: 0 2px; color: var(--tb-text-muted); }
+  .tb-qa-subhead {
+    margin: 34px 0 12px;
+    font-size: var(--tb-fs-xs);
+    font-weight: 600;
+    letter-spacing: .1em;
+    color: var(--tb-text-muted);
+  }
+
+  .tb-ans-row .uk-button { height: 40px; line-height: 38px; }
+  /* 手机端三个按钮在 300px 内放不下一行（实测需 416px）：
+     保留「回答 / 标记为已读」一行，让「回答并下一条未读」独占下一行整宽。
+     display:contents 把两个提交按钮提升为该行直接子项，才能用 order 排到状态按钮之后。 */
+  @media (max-width: 640px) {
+    .tb-qa { padding-top: 30px; }
+    html[data-theme-style] .tb-qa { padding: 24px 16px 8px; margin-top: 16px; }
+    .tb-qa-headline h1 { font-size: 36px; }
+    .tb-qa .tb-qa-row { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 20px 0; }
+    .tb-qa .tb-qa-actions { margin-left: 0; }
+    .tb-qa .tb-qa-label,
+    .tb-qa .tb-qa-body { grid-column: 1; grid-row: auto; }
+    .tb-qa .tb-qa-label { padding-top: 0; }
+    .tb-ans-actions { display: contents; }
+    .tb-ans-actions .uk-button { order: 1; }
+    .tb-ans-state { order: 2; margin-left: auto; }
+    .tb-ans-next { order: 3; flex: 1 1 100%; }
+    /* 上面 .tb-ans-actions .uk-button 的 order:1 特异性更高，这里必须同级别盖回去 */
+    .tb-ans-actions .uk-button.tb-ans-next { order: 3; }
+  }
+
+/* 举报表单桌面端居中：与上方居中的按钮行对齐；
+           移动端屏幕本就撑满宽度，保持默认不折腾。 */
+        @media (min-width: 640px) {
+          #report-form-wrap form { justify-content: center; }
+        }

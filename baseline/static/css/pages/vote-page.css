@@ -1,0 +1,216 @@
+/* 投票页：与新版页面同一套「发丝边框 + 弱底 + 2px 圆角」语言。
+   UIkit 类名保留作行为钩子，视觉统一在这里覆盖。 */
+  .tb-vote-page { padding-bottom: 8px; }
+
+  /* 页头：标题 + 右侧操作，窄屏堆叠 */
+  .tb-vote-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+  .tb-vote-head h1 {
+    margin: 0;
+    font-size: clamp(26px, 3.2vw, 34px);
+    line-height: 1.15;
+    letter-spacing: -.035em;
+    font-weight: 800;
+    color: var(--tb-text);
+  }
+  .tb-vote-head h2 {
+    margin: 0;
+    font-size: var(--tb-fs-lg);
+    font-weight: 700;
+    color: var(--tb-text);
+  }
+  .tb-vote-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+  }
+  .tb-vote-link {
+    color: var(--tb-primary);
+    font-size: var(--tb-fs-md);
+    text-decoration: none;
+  }
+  .tb-vote-link:hover { text-decoration: underline; }
+
+  /* 作者行 + 四态标签 */
+  .tb-vote-byline {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .tb-vote-avatar { width: 40px; height: 40px; border-radius: 50%; }
+  .tb-vote-byline-name { font-weight: 600; }
+  .tb-vote-status { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
+
+  /* 卡片降成弱底发丝边框，不再浮起来 */
+  .tb-vote-page .uk-card-default {
+    background: var(--tb-surface-2);
+    border: 1px solid var(--tb-border);
+    border-radius: 2px;
+    box-shadow: none;
+  }
+
+  /* 表单控件：去 UIkit 实心框 */
+  .tb-vote-page .uk-input,
+  .tb-vote-page .uk-select,
+  .tb-vote-page .uk-textarea {
+    max-width: 100%;
+    border: 1px solid var(--tb-border);
+    border-radius: 2px;
+    background: var(--tb-surface);
+    color: var(--tb-text);
+    font-size: var(--tb-fs-md);
+    box-shadow: none;
+  }
+  .tb-vote-page .uk-input:focus,
+  .tb-vote-page .uk-select:focus,
+  .tb-vote-page .uk-textarea:focus { border-color: var(--tb-primary); }
+  .tb-vote-page .uk-form-label {
+    color: var(--tb-text-secondary);
+    font-size: var(--tb-fs-md);
+    font-weight: 600;
+    text-transform: none;
+  }
+
+  /* 按钮：主操作墨色实心，其余描边 */
+  .tb-vote-page .uk-button-primary {
+    border: 1px solid var(--tb-text);
+    border-radius: 2px;
+    background: var(--tb-text);
+    color: var(--tb-bg);
+    box-shadow: none;
+    text-transform: none;
+  }
+  .tb-vote-page .uk-button-default,
+  .tb-vote-page .uk-button-secondary {
+    border: 1px solid var(--tb-border);
+    border-radius: 2px;
+    background: transparent;
+    color: var(--tb-text-secondary);
+    box-shadow: none;
+    text-transform: none;
+  }
+  .tb-vote-page .uk-button-danger {
+    border: 1px solid var(--tb-danger-text);
+    border-radius: 2px;
+    background: transparent;
+    color: var(--tb-danger-text);
+    box-shadow: none;
+    text-transform: none;
+  }
+  .tb-vote-page .uk-button:disabled { opacity: .5; }
+
+  /* 表单字段头：序号 + 类型标签一行，题目文字独占一行 */
+  .tb-field-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    margin-bottom: 10px;
+  }
+  .tb-field-head .tb-field-label {
+    flex-basis: 100%;
+    font-weight: 600;
+    line-height: 1.5;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  /* 卡片式选项：radio/checkbox 统一为可点选卡片 */
+  .tb-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    margin-bottom: 8px;
+    border: 1px solid var(--tb-border);
+    border-radius: var(--tb-radius-sm);
+    background: var(--tb-surface);
+    cursor: pointer;
+    transition: border-color 0.2s ease, background 0.2s ease;
+  }
+  .tb-choice:last-child { margin-bottom: 0; }
+  .tb-choice input[type="radio"], .tb-choice input[type="checkbox"] {
+    margin-top: 3px;
+  }
+  .tb-choice span {
+    flex: 1;
+    min-width: 0;
+    line-height: 1.5;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+  .tb-choice:hover {
+    border-color: var(--tb-primary);
+    background: var(--tb-surface-hover);
+  }
+  .tb-choice.is-selected {
+    border-color: var(--tb-primary);
+    background: var(--tb-surface-active);
+  }
+  html[data-theme="dark"] .tb-choice {
+    border-color: var(--tb-border);
+    background: var(--tb-surface);
+  }
+  html[data-theme="dark"] .tb-choice:hover {
+    border-color: var(--tb-primary);
+    background: var(--tb-surface-hover);
+  }
+  html[data-theme="dark"] .tb-choice.is-selected {
+    border-color: var(--tb-primary);
+    background: var(--tb-surface-active);
+  }
+
+  /* 排名 / 字段行 */
+  .tb-vote-row { display: flex; align-items: center; gap: 10px; }
+  .tb-vote-grow { flex: 1; min-width: 0; }
+  .tb-vote-num { width: 90px; max-width: 100%; }
+  .tb-vote-rating { max-width: 200px; }
+
+  /* 统计与结果 */
+  .tb-vote-stat-num { font-size: var(--tb-fs-xl); font-weight: 800; line-height: 1.2; }
+  .tb-vote-field-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .tb-vote-toggle {
+    cursor: pointer;
+    user-select: none;
+    color: var(--tb-primary);
+    font-size: var(--tb-fs-md);
+  }
+  .tb-vote-caret {
+    display: inline-block;
+    transition: transform .15s;
+    transform: rotate(-90deg);
+  }
+  .tb-vote-prewrap { white-space: pre-wrap; }
+  .tb-vote-page .uk-table th {
+    border-bottom: 1px solid var(--tb-text);
+    color: var(--tb-text-muted);
+    font-size: var(--tb-fs-xs);
+    font-weight: 600;
+    letter-spacing: .1em;
+  }
+  .tb-vote-page .uk-table td { border-top: 1px solid var(--tb-border); }
+
+  /* 字段设计器动态生成的行 */
+  .tb-vote-builder-row { display: flex; align-items: center; gap: 6px; }
+  .tb-vote-builder-grow { flex: 1; min-width: 0; }
+
+  .tb-custom-input { margin-top: 2px; }
+  .tb-text-counter { margin-top: 2px; text-align: right; }
+
+  @media (max-width: 640px) {
+    .tb-vote-head { flex-direction: column; align-items: flex-start; gap: 12px; }
+    .tb-vote-actions { flex-wrap: wrap; }
+    .tb-vote-byline { gap: 8px; }
+    .tb-vote-status { margin-left: 0; flex-basis: 100%; }
+    .tb-vote-page .uk-grid-small > * { min-width: 0; }
+    .tb-vote-num { width: 72px; }
+    .tb-choice { padding: 10px 12px; }
+  }

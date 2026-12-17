@@ -101,9 +101,12 @@ func pollScan(ctx context.Context, server, code string) (string, *keyFile, error
 }
 
 type serverVersionInfo struct {
-	LatestVersion string `json:"latest_version"`
-	MinVersion    string `json:"min_version"`
-	DownloadURL   string `json:"download_url"`
+	LatestVersion  string `json:"latest_version"`
+	MinVersion     string `json:"min_version"`
+	DownloadURL    string `json:"download_url"`
+	StaticVersion  string `json:"static_version"`
+	StaticDigest   string `json:"static_digest"`
+	StaticManifest string `json:"static_manifest"`
 }
 
 type clientVersionStatus struct {

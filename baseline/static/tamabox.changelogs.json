@@ -1,0 +1,53 @@
+{
+  "page": 1,
+  "perPage": 3,
+  "totalItems": 5,
+  "totalPages": 2,
+  "items": [
+    {
+      "collectionId": "tamabox",
+      "collectionName": "tamabox-changelogs",
+      "content": "新增：箱主主题功能。设置页可为主题选择配色、图案与整页背景（不影响布局）；提问箱页面（箱主页 / 单题页 / 密码页 / 分享卡）、你发布的投票页与箱主本人后台都会跟随所选主题，首页、探索等公开页保持站点默认外观；未选择时跟随站点默认主题。<br>\n新增：主题底稿 static/css/themes/_scaffold.css，复制改名为 &lt;slug&gt;.css 并在 [theme] available 登记即可新增一套主题，无需改模板；示例主题「樱花」「砂狼白子」（后者附 Q 版人物简笔画与整页装饰，来源与生成方式见 docs/theme-shiroko.md）。",
+      "created": "2026-10-19 15:10:00.000Z",
+      "id": "none",
+      "published_at": "2026-10-19 15:10:00.000Z",
+      "updated": "2026-10-19 15:10:00.000Z"
+    },
+    {
+      "collectionId": "tamabox",
+      "collectionName": "tamabox-changelogs",
+      "content": "新增：安全告警邮件展示扫描来源 IP 的网络归属（CDN / 云厂商 / WAF，基于离线指纹库，零外部请求）。<br>\n新增：来源 IP 命中 CDN / 代理网络时，告警邮件提示「封禁可能无法拦截真实来源」。",
+      "created": "2026-09-08 12:30:00.000Z",
+      "id": "none",
+      "published_at": "2026-09-08 12:30:00.000Z",
+      "updated": "2026-09-08 12:30:00.000Z"
+    },
+    {
+      "collectionId": "tamabox",
+      "collectionName": "tamabox-changelogs",
+      "content": "新增：用户私信功能上线，可在「我的」页查看匿名来信。<br>\n修复：移动端问题列表间距过窄的问题。<br>\n优化：首页加载速度提升约 30%。",
+      "created": "2024-03-04 21:45:55.000Z",
+      "id": "none",
+      "published_at": "2024-03-04 21:45:55.000Z",
+      "updated": "2024-03-04 21:45:55.000Z"
+    },
+    {
+      "collectionId": "tamabox",
+      "collectionName": "tamabox-changelogs",
+      "content": "修复：部分旧浏览器下时间显示异常。<br>\n新增：修改记录页（本页），将完整更新历史从首页挪出，保持首页简洁。",
+      "created": "2024-02-29 00:00:55.000Z",
+      "id": "none",
+      "published_at": "2024-02-29 00:00:55.000Z",
+      "updated": "2024-02-29 00:00:55.000Z"
+    },
+    {
+      "collectionId": "tamabox",
+      "collectionName": "tamabox-changelogs",
+      "content": "项目初始化：匿名提问 / 回答的基础流程跑通。",
+      "created": "2023-06-03 13:11:55.000Z",
+      "id": "none",
+      "published_at": "2023-06-03 13:11:55.000Z",
+      "updated": "2023-06-03 13:11:55.000Z"
+    }
+  ]
+}

@@ -1,0 +1,443 @@
+/* 全站数据页：只用令牌与 CSS 画图（折线 SVG、柱状/分布条用百分比高度、环形用 pathLength、
+     热力图用 grid + 主色透明度）。不引图表库，页面在禁用 JS 时也完整。 */
+  /* 全站数据页是信息密集型：6 个累计指标 + 多张图表，沿用全站 750px 会把折线压平、
+     指标挤成 3 列 2 行、右侧空出一大片。这里只放宽本页的承载容器，其他页面仍是 750。
+     选择器用 .tb-page.uk-container 提高特异性，才能压过 .uk-container-xsmall 的 max-width。 */
+  .tb-page.uk-container {
+    max-width: 1120px;
+  }
+  .tb-dash {
+    font-variant-numeric: tabular-nums;
+  }
+  .tb-dash-head {
+    padding: 4px 2px 14px;
+  }
+  .tb-dash-head h2 {
+    margin: 0;
+    font-size: var(--tb-fs-xl);
+    font-weight: 600;
+    color: var(--tb-text);
+  }
+  .tb-dash-head p {
+    margin: 8px 0 0;
+    font-size: var(--tb-fs-md);
+    line-height: 1.7;
+    color: var(--tb-text-muted);
+  }
+
+  /* 今日条 */
+  .tb-today {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 18px;
+    padding: 12px 16px;
+    margin-bottom: 12px;
+    background: var(--tb-primary-weak);
+    border-radius: var(--tb-radius-sm);
+    font-size: var(--tb-fs-md);
+    color: var(--tb-text-secondary);
+  }
+  .tb-today b {
+    font-size: var(--tb-fs-lg);
+    color: var(--tb-primary);
+    font-weight: 700;
+  }
+  .tb-today .tb-today-tag {
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-muted);
+  }
+
+  /* 卡片 */
+  .tb-card {
+    background: var(--tb-surface);
+    border: 1px solid var(--tb-border);
+    border-radius: var(--tb-radius);
+    padding: 18px 18px 20px;
+    margin-bottom: 12px;
+  }
+  .tb-card-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    margin: 0 0 4px;
+    font-size: var(--tb-fs-lg);
+    font-weight: 600;
+    color: var(--tb-text);
+  }
+  .tb-card-note {
+    margin: 0 0 16px;
+    font-size: var(--tb-fs-xs);
+    line-height: 1.6;
+    color: var(--tb-text-muted);
+  }
+
+  /* 两张趋势图宽屏并排：单列 1100px 时折线会被横向拉平、12 根柱子间距散开，
+     并排后每张约 540px，观感接近 750px 时代的构图，同时省掉约 400px 纵向滚动。 */
+  @media (min-width: 1000px) {
+    .tb-trends {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      /* 两张卡的图表高度略不同（折线 148 vs 柱状），stretch 让它们等高，
+         否则右边那张短一截、下方留出一道参差的空白 */
+      align-items: stretch;
+      margin-bottom: 12px;
+    }
+    .tb-trends .tb-card { margin-bottom: 0; }
+  }
+
+  /* KPI 网格 */
+  .tb-kpis {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  @media (min-width: 560px) {
+    .tb-kpis { grid-template-columns: repeat(3, 1fr); }
+  }
+  /* 宽屏一行放完 6 个累计指标：这六项是并列关系，2 行会让「回答率」这类关键值掉到第二行。
+     断点取 960（而非 900）—— 900 宽时每格只剩约 145px，大数字会和标签挤在一起。 */
+  @media (min-width: 960px) {
+    .tb-kpis { grid-template-columns: repeat(6, 1fr); }
+  }
+  .tb-kpi {
+    padding: 14px 12px;
+    background: var(--tb-surface);
+    border: 1px solid var(--tb-border);
+    border-radius: var(--tb-radius-sm);
+  }
+  .tb-kpi-num {
+    display: block;
+    font-size: 1.375rem;
+    line-height: 1.2;
+    font-weight: 700;
+    color: var(--tb-text);
+  }
+  .tb-kpi-num.tb-kpi-accent { color: var(--tb-primary); }
+  .tb-kpi-lbl {
+    display: block;
+    margin-top: 4px;
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-muted);
+  }
+
+  /* 洞察：这组卡片没有说明行，靠 margin-top 补出与标题的间隔 */
+  .tb-insights {
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .tb-insights li {
+    position: relative;
+    padding: 6px 0 6px 18px;
+    font-size: var(--tb-fs-md);
+    line-height: 1.7;
+    color: var(--tb-text-secondary);
+  }
+  .tb-insights li::before {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 14px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--tb-primary);
+    opacity: .55;
+  }
+  /* 宽屏两列：每条结论都是独立的一句话，单列长条读起来像流水账，
+     两列能把 6 条压进一屏，也避免卡片下半截空着。 */
+  @media (min-width: 900px) {
+    .tb-insights {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      column-gap: 36px;
+    }
+  }
+
+  /* 折线图 */
+  /* 左边一列纵轴刻度 + 右边画布：刻度文字不能放进 SVG ——
+     viewBox 用了 preserveAspectRatio="none" 横向拉伸填满卡片，
+     放在里面的文字会跟着被拉扁（窄屏上尤其明显）。 */
+  .tb-line-wrap {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 6px;
+    margin-top: 4px;
+  }
+  .tb-line-y {
+    position: relative;
+    height: 148px;
+    font-size: var(--tb-fs-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--tb-text-muted);
+  }
+  /* 刻度全是绝对定位的，撑不开这一列；用一份看不见的「最宽刻度」占位，
+     让列宽自己贴合数字长度（上限那个数位数最多），不用写死 em。 */
+  .tb-line-ruler {
+    display: block;
+    visibility: hidden;
+  }
+  .tb-line-tick {
+    position: absolute;
+    right: 0;
+    white-space: nowrap;
+    /* 刻度值以刻度线为中心对齐，而不是以格子顶部对齐 */
+    transform: translateY(-50%);
+  }
+  .tb-line {
+    display: block;
+    width: 100%;
+    height: 148px;
+    /* 折线只占上边 148px，刻度标签可能略高于画布，别被裁掉 */
+    overflow: visible;
+  }
+  .tb-line .tb-grid {
+    stroke: var(--tb-border);
+    stroke-width: 1;
+    stroke-dasharray: 3 5;
+    /* 同折线：viewBox 被拉伸，描边宽度必须锁像素，否则横向会被算成几倍粗 */
+    vector-effect: non-scaling-stroke;
+  }
+  .tb-line .tb-grid.is-base {
+    stroke-dasharray: none;
+  }
+  .tb-line .tb-line-area {
+    /* 比 --tb-primary-weak（0.10）略深一档：折线下方的面积要能看出「有」，但不能抢走线条本身 */
+    fill: var(--tb-primary);
+    fill-opacity: .14;
+    stroke: none;
+  }
+  .tb-line .tb-line-path {
+    fill: none;
+    stroke: var(--tb-primary);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    /* viewBox 与显示宽度不一致，必须锁定描边像素，否则窄屏上线会被压细或拉粗 */
+    vector-effect: non-scaling-stroke;
+  }
+  .tb-axis {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 6px;
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-muted);
+  }
+
+  /* 月度柱状 */
+  .tb-bars {
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    gap: 5px;
+    align-items: end;
+  }
+  .tb-bar-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    height: 100%;
+  }
+  .tb-bar-track {
+    display: flex;
+    align-items: flex-end;
+    width: 100%;
+    height: 108px;
+  }
+  .tb-bar-track i {
+    display: block;
+    width: 100%;
+    min-height: 2px;
+    border-radius: 3px 3px 0 0;
+    background: var(--tb-primary);
+    opacity: .82;
+  }
+  .tb-bar-col:hover .tb-bar-track i { opacity: 1; }
+  .tb-bar-lbl {
+    margin-top: 6px;
+    font-size: 0.6875rem;
+    color: var(--tb-text-muted);
+  }
+  .tb-bar-col.is-current .tb-bar-lbl { color: var(--tb-primary); font-weight: 600; }
+
+  /* 构成环 */
+  .tb-donuts {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+  .tb-donut {
+    text-align: center;
+  }
+  .tb-donut-ring {
+    position: relative;
+    width: 76px;
+    margin: 0 auto;
+  }
+  .tb-donut-ring svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .tb-donut-ring .tb-ring-track {
+    fill: none;
+    stroke: var(--tb-surface-2);
+    stroke-width: 6;
+  }
+  .tb-donut-ring .tb-ring-val {
+    fill: none;
+    stroke: var(--tb-primary);
+    stroke-width: 6;
+    stroke-linecap: round;
+  }
+  .tb-donut-pct {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--tb-fs-md);
+    font-weight: 700;
+    color: var(--tb-text);
+  }
+  .tb-donut-cap {
+    margin-top: 8px;
+    font-size: var(--tb-fs-xs);
+    line-height: 1.5;
+    color: var(--tb-text-muted);
+  }
+  .tb-donut-cap b {
+    display: block;
+    margin-top: 2px;
+    color: var(--tb-text-secondary);
+    font-weight: 600;
+  }
+
+  /* 热力图 */
+  .tb-heat {
+    /* 24 列在 750px 容器里会把方块撑到 26px 见方，整块图比上面的折线还高。
+       限宽后每格约 20px，既看得清又不至于把页面拉得太长。 */
+    max-width: 620px;
+    margin: 0 auto;
+  }
+  .tb-heat-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 3px;
+  }
+  .tb-heat-lbl {
+    flex: 0 0 26px;
+    font-size: 0.6875rem;
+    color: var(--tb-text-muted);
+    text-align: center;
+  }
+  .tb-heat-cells {
+    display: grid;
+    grid-template-columns: repeat(24, 1fr);
+    gap: 2px;
+    flex: 1 1 auto;
+  }
+  .tb-heat-cells i {
+    display: block;
+    aspect-ratio: 1 / 1;
+    border-radius: 2px;
+    background: var(--tb-surface-2);
+  }
+  .tb-heat-cells i.lv1 { background: var(--tb-primary); opacity: .18; }
+  .tb-heat-cells i.lv2 { background: var(--tb-primary); opacity: .38; }
+  .tb-heat-cells i.lv3 { background: var(--tb-primary); opacity: .62; }
+  .tb-heat-cells i.lv4 { background: var(--tb-primary); opacity: 1; }
+  .tb-heat-hours {
+    display: grid;
+    grid-template-columns: repeat(24, 1fr);
+    gap: 2px;
+    margin: 6px 0 0 34px;
+    font-size: 0.625rem;
+    color: var(--tb-text-muted);
+  }
+  .tb-heat-hours span { text-align: center; }
+  .tb-heat-legend {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-top: 10px;
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-muted);
+  }
+  .tb-heat-legend i {
+    display: block;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: var(--tb-surface-2);
+  }
+  .tb-heat-legend i.lv1 { background: var(--tb-primary); opacity: .18; }
+  .tb-heat-legend i.lv2 { background: var(--tb-primary); opacity: .38; }
+  .tb-heat-legend i.lv3 { background: var(--tb-primary); opacity: .62; }
+  .tb-heat-legend i.lv4 { background: var(--tb-primary); opacity: 1; }
+
+  /* 分布条 */
+  .tb-dist + .tb-dist { margin-top: 20px; }
+  .tb-dist-title {
+    margin: 0 0 10px;
+    font-size: var(--tb-fs-md);
+    font-weight: 600;
+    color: var(--tb-text-secondary);
+  }
+  .tb-dist-row {
+    /* 标签列用 em 而不是 px：英文桶名（"100–199 chars"）比中文长一截，
+       写死 84px 会让它折成两行，把整组分布条的高度带偏。 */
+    display: grid;
+    grid-template-columns: 7.5em 1fr 3.6em;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 6px;
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-muted);
+  }
+  .tb-dist-track {
+    height: 8px;
+    border-radius: 4px;
+    background: var(--tb-surface-2);
+    overflow: hidden;
+  }
+  .tb-dist-track i {
+    display: block;
+    height: 100%;
+    min-width: 2px;
+    border-radius: 4px;
+    background: var(--tb-primary);
+    opacity: .78;
+  }
+  .tb-dist-num { text-align: right; }
+
+  .tb-dash-foot {
+    margin: 4px 2px 0;
+    font-size: var(--tb-fs-xs);
+    line-height: 1.8;
+    color: var(--tb-text-muted);
+  }
+  /* 三条时间各自成行、标签左列对齐：挤在「A：x · B：y」一行里，几个日期
+     靠间隔号分开，扫一眼分不清哪个是快照时间哪个是最后提问。 */
+  .tb-foot-times {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: 8px;
+    row-gap: 2px;
+    margin-bottom: 8px;
+  }
+  .tb-foot-note {
+    margin: 0;
+  }
+  .tb-dash-empty {
+    padding: 40px 16px;
+    text-align: center;
+    font-size: var(--tb-fs-md);
+    color: var(--tb-text-muted);
+  }

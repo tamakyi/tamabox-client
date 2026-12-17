@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /_/
+Disallow: /user/
+Allow: /explore
+Allow: /llms.txt
+Allow: /llms-full.txt
+Sitemap: https://box.shiroko.one/sitemap.xml

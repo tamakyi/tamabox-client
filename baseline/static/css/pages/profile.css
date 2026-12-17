@@ -1,0 +1,550 @@
+.range-input-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .range-input-group input[type="range"] {
+    flex: 1;
+  }
+  .range-input-group input[type="number"] {
+    width: 70px;
+  }
+  .range-input-group .range-value {
+    min-width: 40px;
+    text-align: right;
+  }
+  .color-picker {
+    display: inline-block;
+    vertical-align: middle;
+  }
+  .preview-card {
+    background: #fff;
+    padding: 20px;
+    border: 1px solid var(--tb-border);
+    border-radius: var(--tb-radius-sm);
+    text-align: center;
+  }
+  .preview-card .qrcode-wrapper {
+    position: relative;
+    width: 100%;
+    max-width: 220px;
+    margin: 0 auto;
+  }
+  /* 与箱主页一致：头像用 CSS 叠加而不是画进 canvas（R2 无 ACAO）。
+     伪元素不会被 tbRenderQR 的 innerHTML='' 清掉，调色时预览始终和线上一致。 */
+  .preview-card .qrcode-wrapper::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    /* 15%：20%+ 会明显吃掉码区，实测扫不出来 */
+    width: 15%;
+    aspect-ratio: 1;
+    border-radius: 4px;
+    background: #ffffff var(--tb-qr-logo) center / cover no-repeat;
+    box-shadow: 0 0 0 2px #ffffff;
+    pointer-events: none;
+  }
+  .theme-btn {
+    margin: 2px;
+    font-size: var(--tb-fs-xs);
+  }
+  .social-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .social-item label.checkbox-label {
+    margin: 0;
+    white-space: nowrap;
+  }
+  .social-item input[type="text"] {
+    flex: 1;
+  }
+  .social-item input[type="text"]:invalid {
+    border-color: #f0506e;
+  }
+  @media (max-width: 640px) {
+    .preview-card {
+      margin-top: 20px;
+    }
+  }
+
+  /* 面板切换：与提问箱主页一致的胶囊样式（用户设置 / 提问 / 私聊 / 投票） */
+  .profile-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    margin-bottom: 18px;
+    border: 1px solid var(--tb-border);
+    border-radius: var(--tb-radius-sm);
+    background: var(--tb-surface-2);
+  }
+  .profile-tab {
+    flex: 1;
+    border: 0;
+    border-radius: var(--tb-radius-xs);
+    padding: 9px 8px;
+    background: transparent;
+    color: var(--tb-text-muted);
+    cursor: pointer;
+    font-size: var(--tb-fs-md);
+    white-space: nowrap;
+    transition: background 0.2s ease, color 0.2s ease;
+  }
+  .profile-tab:hover { color: var(--tb-primary); }
+  .profile-tab.is-active {
+    background: var(--tb-surface);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.10);
+    color: var(--tb-primary);
+    font-weight: 600;
+  }
+  .profile-panel[hidden] { display: none !important; }
+
+  /* 数据面板入口卡片 */
+  .tb-entry {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    margin-bottom: 14px;
+    border: 1px solid var(--tb-border);
+    border-left: 3px solid var(--tb-primary);
+    border-radius: var(--tb-radius-sm);
+    background: var(--tb-surface);
+    text-decoration: none;
+    transition: border-color .2s ease, background .2s ease;
+  }
+  .tb-entry:hover {
+    background: var(--tb-primary-weak);
+    text-decoration: none;
+  }
+  .tb-entry-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .tb-entry-title {
+    font-size: var(--tb-fs-md);
+    font-weight: 600;
+    color: var(--tb-text);
+  }
+  .tb-entry-desc {
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-muted);
+  }
+  .tb-entry-arrow {
+    margin-left: auto;
+    color: var(--tb-text-muted);
+  }
+  html[data-theme="dark"] .profile-tabs {
+    border-color: var(--tb-border);
+    background: var(--tb-surface-2);
+  }
+  html[data-theme="dark"] .profile-tab { color: var(--tb-text-muted); }
+  html[data-theme="dark"] .profile-tab.is-active { background: var(--tb-surface); color: var(--tb-primary); }
+
+  /* 功能控制卡片（部分模板 user/feature-control-form 使用） */
+  .feat-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    border: 1px solid var(--tb-border);
+    border-radius: var(--tb-radius-sm);
+    background: #fff;
+  }
+  .feat-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .feat-card-head h3 { font-size: var(--tb-fs-lg); }
+  .feat-status {
+    flex: 0 0 auto;
+    font-size: var(--tb-fs-xs);
+    line-height: 1.6;
+    padding: 0 8px;
+    border-radius: var(--tb-radius-xs);
+  }
+  .feat-status.is-open { background: #32d296; color: #fff; }
+  .feat-status.is-closed { background: #f0506e; color: #fff; }
+  .feat-hint {
+    display: block;
+    font-size: var(--tb-fs-xs);
+    line-height: 1.5;
+    color: var(--tb-text-muted);
+  }
+  .feat-field { display: block; }
+  .feat-field > label > span {
+    display: block;
+    margin-bottom: 4px;
+    font-size: var(--tb-fs-md);
+  }
+  .feat-field-label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: var(--tb-fs-md);
+  }
+  /* 收集模式三选一（长期开放 / 定时收集 / 循环定时），胶囊样式复用 .feat-day */
+  .feat-modes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  .is-hidden { display: none !important; }
+  .feat-field input[type="datetime-local"],
+  .feat-field input[type="number"] { width: 100%; }
+  /* 循环定时（每周开放日 + 每日时间段） */
+  .feat-schedule { display: flex; flex-direction: column; gap: 8px; }
+  .feat-schedule-days {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .feat-day {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px 8px;
+    border: 1px solid var(--tb-border);
+    border-radius: 999px;
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-secondary);
+    cursor: pointer;
+    user-select: none;
+  }
+  .feat-day input { margin: 0; }
+  .feat-day.is-on {
+    border-color: var(--tb-primary);
+    background: rgba(30, 135, 240, 0.08);
+    color: var(--tb-primary);
+  }
+  .feat-schedule-times {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .feat-schedule-times label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--tb-fs-md);
+    color: var(--tb-text-secondary);
+  }
+  .feat-schedule-times input[type="time"] {
+    width: 130px;
+    padding: 4px 8px;
+    border: 1px solid var(--tb-border);
+    border-radius: var(--tb-radius-xs);
+  }
+  html[data-theme="dark"] .feat-day {
+    border-color: var(--tb-border);
+    color: var(--tb-text-muted);
+  }
+  html[data-theme="dark"] .feat-day.is-on {
+    border-color: var(--tb-primary);
+    background: var(--tb-primary-weak);
+    color: var(--tb-primary);
+  }
+  html[data-theme="dark"] .feat-schedule-times input[type="time"] {
+    border-color: var(--tb-border);
+    background: var(--tb-surface);
+    color: var(--tb-text);
+  }
+  .feat-quota-line {
+    font-size: var(--tb-fs-md);
+    color: var(--tb-text-secondary);
+    text-align: center;
+  }
+  .feat-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    align-items: center;
+    margin-top: auto;
+  }
+  .feat-actions form { margin: 0; }
+  html[data-theme="dark"] .feat-card {
+    border-color: var(--tb-border);
+    background: var(--tb-surface);
+  }
+  html[data-theme="dark"] .feat-card-head h3 { color: var(--tb-text); }
+  html[data-theme="dark"] .feat-hint,
+  html[data-theme="dark"] .feat-quota-line { color: var(--tb-text-muted); }
+
+  /* 私聊面板聚合卡：chat 专属（功能开关/收集窗口 + 消息上限设置）同卡呈现，
+     feat 卡去掉自身边框避免嵌套；第二区 legend 降级为小节标题 */
+  .chat-zone .feat-card {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .chat-zone hr { margin: 14px 0; }
+  .chat-zone .uk-legend {
+    font-size: var(--tb-fs-lg);
+    margin: 0 0 10px;
+  }
+
+  /* 标签块输入：回车或逗号成词，每个词可独立删除；原 input 隐藏后作为提交载体 */
+  .tb-tag-box {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border: 1px solid var(--tb-border);
+    border-radius: var(--tb-radius-xs);
+    background: #fff;
+    cursor: text;
+  }
+  .tb-tag-box:focus-within { border-color: var(--tb-primary); }
+  .tb-tag-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border-radius: var(--tb-radius-xs);
+    background: var(--tb-primary);
+    color: var(--tb-on-primary);
+    font-size: var(--tb-fs-md);
+    line-height: 1.8;
+  }
+  .tb-tag-chip button {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: var(--tb-fs-lg);
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.75;
+  }
+  .tb-tag-chip button:hover { opacity: 1; }
+  .tb-tag-entry {
+    flex: 1;
+    min-width: 120px;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: inherit;
+    font-size: var(--tb-fs-md);
+  }
+  .tb-tag-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 4px;
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-muted);
+  }
+  .tb-tag-error { color: #f0506e; }
+  html[data-theme="dark"] .tb-tag-box {
+    border-color: var(--tb-border);
+    background: var(--tb-surface);
+    color: var(--tb-text);
+  }
+  html[data-theme="dark"] .tb-tag-entry { color: var(--tb-text); }
+  html[data-theme="dark"] .tb-tag-meta { color: var(--tb-text-muted); }
+
+  /* ===== profile account 面板卡片化（复用 UIkit 变量体系，暗色自动跟随） ===== */
+  .tb-pcard {
+    background: var(--tb-surface);
+    border: 1px solid var(--tb-border);
+    border-radius: var(--tb-radius-sm);
+    padding: 13px 14px 8px;
+    margin-bottom: 12px;
+  }
+  .tb-pcard-title {
+    margin: 0 0 10px;
+    font-size: var(--tb-fs-lg);
+    font-weight: 600;
+  }
+  /* 全页纵向压缩：面板内表单字段间距由 UIkit 默认 20px 收紧到 12px */
+  .profile-panel .uk-margin { margin-bottom: 12px; }
+  .tb-pcard-title .tb-pcard-extra {
+    float: right;
+    font-size: var(--tb-fs-xs);
+    font-weight: 400;
+    color: var(--tb-text-muted);
+    line-height: 1.6;
+  }
+  /* 头像与背景预览：两项同行、整体居中；头像框与背景框“显示高度”一致（150px） */
+  .tb-media-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 14px 32px;
+  }
+  .tb-media-item {
+    /* 头像列与背景列等宽（280px），内部各自居中 → 两个“更换 xx”组件观感一致 */
+    flex: 0 0 280px;
+    max-width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .tb-media-frame {
+    display: block;
+    flex: none;
+    border: 1px solid var(--tb-border);
+    background: #f7f7f7;
+    overflow: hidden;
+  }
+  .tb-media-frame.tb-frame-avatar {
+    width: 150px;
+    height: 150px;
+    border-radius: 50%;
+  }
+  .tb-media-frame.tb-frame-bg {
+    /* 16:9 且高 150 ≈ 头像框直径 150：两框视觉等高 */
+    width: 267px;
+    max-width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--tb-radius-sm);
+  }
+  .tb-media-frame img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .tb-ratio-tag {
+    display: inline-block;
+    margin: 8px 0 0;
+    font-size: var(--tb-fs-xs);
+    line-height: 1;
+    color: var(--tb-text-secondary);
+    background: #f4f4f4;
+    border: 1px solid var(--tb-border);
+    border-radius: 999px;
+    padding: 4px 9px;
+  }
+  .tb-file-hint {
+    display: block;
+    font-size: var(--tb-fs-xs);
+    line-height: 1.5;
+    color: var(--tb-text-muted);
+    margin-top: 6px;
+  }
+  .tb-media-actions { margin-top: 10px; }
+  /* 更换头像 / 更换背景两个按钮同宽 */
+  .tb-media-actions .uk-button { min-width: 150px; }
+  /* 卡片级保存按钮行（居中）：头像背景、基础资料、二维码、社交、改密各块共用 */
+  .tb-card-save,
+  .tb-media-save {
+    margin-top: 6px;
+    text-align: center;
+  }
+  /* 账号操作：导出两按钮同行、退出登录与停用同行；按钮组居中、说明行小字居中 */
+  .tb-account-actions { margin-top: 0; }
+  .tb-account-pair {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 10px 14px;
+    padding: 8px 0;
+  }
+  .tb-account-pair form { margin: 0; }
+  .tb-account-note {
+    display: block;
+    margin: 0 0 10px;
+    text-align: center;
+    font-size: var(--tb-fs-xs);
+    line-height: 1.6;
+    color: var(--tb-text-muted);
+  }
+  .tb-account-note:last-child { margin-bottom: 0; }
+  /* 裁剪弹窗：图片区域限制在视口内，移动端可用 */
+  .tb-crop-stage {
+    max-width: 100%;
+    text-align: center;
+  }
+  .tb-crop-stage img {
+    display: inline-block;
+    max-width: 100%;
+    max-height: 58vh;
+  }
+  #media-crop-modal .uk-modal-dialog { width: 640px; max-width: calc(100vw - 32px); }
+  .tb-crop-hint { margin-top: 12px; }
+  html[data-theme="dark"] .tb-pcard-title { color: var(--tb-text); }
+  html[data-theme="dark"] .tb-pcard-extra,
+  html[data-theme="dark"] .tb-file-hint { color: var(--tb-text-muted); }
+  html[data-theme="dark"] .tb-media-frame {
+    border-color: var(--tb-border);
+    background: var(--tb-surface-2);
+  }
+  html[data-theme="dark"] .tb-ratio-tag {
+    color: var(--tb-text-muted);
+    border-color: var(--tb-border);
+    background: var(--tb-surface-2);
+  }
+  html[data-theme="dark"] .tb-account-note { color: var(--tb-text-muted); }
+  html[data-theme="dark"] .tb-pcard .uk-accordion-title {
+    color: var(--tb-text);
+  }
+  html[data-theme="dark"] .tb-pcard .uk-accordion-title:hover {
+    color: var(--tb-primary);
+  }
+  /* 移动端：更紧凑的留白与全宽操作区 */
+  @media (max-width: 640px) {
+    .tb-pcard { padding: 13px 12px 8px; }
+    .tb-media-row { gap: 14px; }
+    .tb-media-item { flex-basis: 100%; width: auto; max-width: none; }
+    .tb-media-frame.tb-frame-avatar { width: 120px; height: 120px; }
+    .tb-media-frame.tb-frame-bg { width: 100%; max-width: none; }
+    .tb-media-actions .uk-button,
+    .tb-media-save .uk-button,
+    .tb-card-save .uk-button { width: 100%; }
+  }
+
+  /* 二维码可扫性体检：与全站「便签」语言一致（2px 圆角 + 左侧竖线），
+     警告态用 warn 令牌，达标态用 success 令牌，不写死颜色。 */
+  .tb-qr-check {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--tb-border);
+    border-left: 2px solid var(--tb-border);
+    border-radius: 2px;
+    background: var(--tb-surface-2);
+  }
+  .tb-qr-check.is-warn {
+    border-left-color: var(--tb-warn-text);
+    background: var(--tb-warn-weak);
+  }
+  .tb-qr-check.is-ok {
+    border-left-color: var(--tb-success-text);
+  }
+  .tb-qr-check-title {
+    margin: 0;
+    font-size: var(--tb-fs-md);
+    font-weight: 600;
+    color: var(--tb-text);
+  }
+  .tb-qr-check.is-warn .tb-qr-check-title { color: var(--tb-warn-text); }
+  .tb-qr-check-list {
+    margin: 8px 0 0;
+    padding-left: 1.2em;
+    font-size: var(--tb-fs-sm);
+    line-height: 1.7;
+    color: var(--tb-text-secondary);
+  }
+  .tb-qr-check-list .tb-qr-check-note { color: var(--tb-text-muted); }
+  .tb-qr-check-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .tb-qr-check-actions .uk-text-meta { margin: 0; }
+  html[data-theme="dark"] .tb-qr-check-list { color: var(--tb-text-secondary); }

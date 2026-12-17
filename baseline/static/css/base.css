@@ -1,0 +1,1428 @@
+/* TamaBox 全站基础样式：设计令牌 / 主题覆盖 / 组件质感 / 响应式。
+   由 base/header.html 内联块抽出，集中一份便于缓存与维护。
+   ⚠️ 改完务必把 header 里的 ?v= 版本号 +1，否则老访客仍用缓存。 */
+
+/* 设计令牌：亮色为默认（:root），深色在 html[data-theme="dark"] 覆盖。
+   页面与组件样式一律引用 var(--tb-*)，不再写死色值/圆角/阴影；
+   var() 的第二个参数仅作兜底（旧缓存页、邮件模板等不引入本文件的场景）。
+   改配色只动这一块，亮暗两套自动保持一致。 */
+  :root {
+      /* 亮色是默认色彩方案。显式声明而不是留空：浏览器据此渲染原生控件
+         （滚动条、select 下拉面板、日期选择器、输入框自动填充底色）。 */
+      color-scheme: light;
+      --tb-bg: #f7f8fa;
+      --tb-surface: #ffffff;
+      --tb-surface-2: #f4f6f8;
+      --tb-surface-hover: #f3f7ff;
+      --tb-surface-active: #e9f1ff;
+      /* 顶栏底色：默认跟随卡片面；主题想消除「纯白顶栏压在彩色底上」的割裂时单独覆盖 */
+      --tb-navbar: var(--tb-surface);
+      --tb-border: #e8eaee;
+      --tb-text: #1f2329;
+      --tb-text-secondary: #5c6370;
+      /* 次要文字：必须是 #6b7280 而不是更浅的灰。实测 #8a919c 在纯白上只有 3.18:1、
+         旧的 #999 只有 2.85:1，都低于 WCAG AA 正文要求的 4.5:1；
+         这个值在 #fff 上 4.83:1、在 --tb-surface-2 上 4.6:1，是能兼顾「淡」和「看得清」的下限。 */
+      --tb-text-muted: #6b7280;
+      /* 主色同时也是 14px 链接/按钮文字的颜色，必须满足 AA 4.5:1。
+         #1e87f0 white 底上只有 3.42:1（大号字够 3:1，正文不够），压深到 #0e6fd0 = 4.70:1，
+         白字压在按钮上反而更清楚（5.00:1）。色相不变，只降亮度。 */
+      --tb-primary: #0e6fd0;
+      --tb-primary-weak: rgba(14, 111, 208, 0.10);
+      /* 文字标记底色（首页标题的荧光笔效果、正文里的重点词）。
+         比 weak 重一档：weak 只有 10% 透明度，铺在大标题上几乎看不见；
+         18% 在深色文字背后刚好能读作「马克笔」，又不至于压暗字本身。 */
+      --tb-primary-mark: rgba(14, 111, 208, 0.18);
+      /* 主色作背景时的文字色。浅色模式主色深 → 白字；深色模式主色浅 → 深字。
+         深色块里主色是「亮强调」（#5c8dff 之流），白字压上去只有 2.2~3.1:1。 */
+      --tb-on-primary: #ffffff;
+      /* 语义色的「浅底 + 深字」组合：用于状态徽章。
+         实心 uk-label 一屏出现四五个就是一片色块，比正文还抢眼；
+         浅底同色字的对比度分别是 5.6:1 / 5.3:1 / 5.1:1，仍满足 AA 正文要求。 */
+      --tb-warn-weak: #fff6e5;
+      --tb-warn-text: #8a5300;
+      --tb-danger-weak: #fdecea;
+      --tb-danger-text: #a3281f;
+      --tb-success-weak: #e9f6ee;
+      --tb-success-text: #1f6b3a;
+      --tb-radius: 12px;
+      --tb-radius-sm: 8px;
+      --tb-radius-xs: 6px;
+      --tb-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 12px 28px -18px rgba(16, 24, 40, 0.20);
+      --tb-shadow-hover: 0 1px 2px rgba(16, 24, 40, 0.05), 0 18px 40px -20px rgba(16, 24, 40, 0.28);
+      --tb-font: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+      /* 字号阶梯：只留 5 档。之前页面里散落 0.7/0.72/0.78/0.8/0.82/0.84/0.85/0.86/0.88/0.9/0.95/0.98
+         十几个值，14px 上下挤了五六档，肉眼分不出来、只会显得排版乱。
+         lg 取 1rem 而不是 17px：UIkit 原生的 .uk-card-title / h4 就是 16px，
+         顺着它才能让自定义标题与组件标题落在同一档，而不是差 1px 的两档并存。 */
+      --tb-fs-xs: 0.75rem;    /* 12px 标签、脚注、meta */
+      --tb-fs-md: 0.875rem;   /* 14px 正文、列表、按钮 */
+      --tb-fs-lg: 1rem;       /* 16px 区块小标题、卡片标题 */
+      --tb-fs-xl: 1.5rem;     /* 24px 页面标题、大数字 */
+      --tb-fs-hero: 1.75rem;  /* 28px 首页主标题 */
+      /* 整页背景：主题可覆盖。图案层叠在背景图之上，两者都不用时保持纯色底。 */
+      --tb-page-image: none;
+      --tb-page-pattern: none;
+      --tb-page-pattern-size: auto;
+      --tb-page-position: center center;
+      /* 装饰层：固定像素尺寸 + 四角定位，不受 cover 裁切影响（整页背景图做不到这一点，
+         视口比例一变，贴在图片边缘的插画就会被裁掉）。
+         ⚠️ 固定 6 个槽位：background-* 各列表的层数必须恒定（1 图案 + 6 装饰 + 1 背景 = 8），
+         缺省用 none 占位；值的个数一变，多背景的分层就会整体错位。 */
+      /* 装饰层：固定 10 个槽位。主题可按页面作用域整体替换（html[data-page-scope="..."]），
+         但每组都必须写满 10 个值 —— 数量不足会让 background-* 列表与图层错位。 */
+      --tb-deco: none, none, none, none, none, none, none, none, none, none;
+      --tb-deco-size: auto, auto, auto, auto, auto, auto, auto, auto, auto, auto;
+      --tb-deco-position: left top, left top, left top, left top, left top, left top, left top,
+          left top, left top, left top;
+  }
+  html[data-theme="dark"] {
+      /* 原生控件跟着切深色。缺这条时深色页面里点开语言 select 会弹出一整块惨白的
+         系统下拉面板，滚动条与 autofill 底色也仍是亮色 —— 只有自己画的组件是暗的。 */
+      color-scheme: dark;
+      --tb-bg: #1a1d23;
+      --tb-surface: #242830;
+      --tb-surface-2: #2d323c;
+      --tb-surface-hover: rgba(92, 141, 255, 0.12);
+      --tb-surface-active: rgba(92, 141, 255, 0.2);
+      --tb-border: #3a404c;
+      --tb-text: #d8dce4;
+      --tb-text-secondary: #a8b0bd;
+      --tb-text-muted: #8b93a1;
+      --tb-primary: #5c8dff;
+      --tb-primary-weak: rgba(92, 141, 255, 0.14);
+      --tb-primary-mark: rgba(92, 141, 255, 0.26);
+      --tb-on-primary: #0b1016;
+      /* 深色下的浅底徽章：底色取语义色的低透明度，文字取同色相的亮版（≈7:1） */
+      --tb-warn-weak: rgba(240, 176, 70, 0.16);
+      --tb-warn-text: #f0c47e;
+      --tb-danger-weak: rgba(236, 106, 94, 0.16);
+      --tb-danger-text: #f0a49b;
+      --tb-success-weak: rgba(84, 190, 130, 0.16);
+      --tb-success-text: #8ad8ab;
+      --tb-shadow: 0 1px 2px rgba(0, 0, 0, 0.30), 0 12px 28px -18px rgba(0, 0, 0, 0.55);
+      --tb-shadow-hover: 0 1px 2px rgba(0, 0, 0, 0.35), 0 18px 40px -20px rgba(0, 0, 0, 0.65);
+  }
+
+/* UIkit 补丁：复刻原自建版 "modify-black-font"（官方版与自建版仅 3 处颜色差异——把有色容器内默认白字/白标题改为黑字）。
+   模板当前只用到 .uk-light 容器（用户背景封面，question/list.html、question-not-found.html；
+   其中 h3/p 已由 #usernamecolor/#introcolor 内联 style 覆盖），故只需补该容器的 3 处投影即可保持渲染一致。
+   若日后新增 .uk-card-primary/.uk-card-secondary/.uk-section-primary/.uk-tile-*/.uk-overlay-primary 等容器且需黑字，须同步扩展。 */
+  .uk-light { color: rgba(0,0,0,.7); }
+  .uk-light .uk-h1, .uk-light .uk-h2, .uk-light .uk-h3, .uk-light .uk-h4, .uk-light .uk-h5, .uk-light .uk-h6,
+  .uk-light .uk-heading-2xlarge, .uk-light .uk-heading-large, .uk-light .uk-heading-medium, .uk-light .uk-heading-small, .uk-light .uk-heading-xlarge,
+  .uk-light h1, .uk-light h2, .uk-light h3, .uk-light h4, .uk-light h5, .uk-light h6 { color: #000; }
+  .uk-light .uk-table th { color: rgba(0,0,0,.7); }
+
+  .grecaptcha-badge {visibility: hidden;}
+  .icon-container {
+     display: flex;
+     justify-content: center;
+     width: 100%;
+  }
+  .icon {
+     margin-left: 10px;
+     width: 20px; /* 设置图标的宽度 */
+     height: auto; /* 保持图标的高度自动调整 */
+  }
+  .emoji-placeholder {
+     display: inline-block;
+     animation: jump 0.5s ease-in-out;
+  }
+
+  @keyframes jump {
+     0%, 100% { transform: translateY(0); }
+     50% { transform: translateY(-5px); }
+  }
+ /* 防止 UIkit Dropbar 初始闪烁 */
+ .uk-dropbar {
+   opacity: 0;
+   visibility: hidden;
+   transition: opacity 0.2s ease, visibility 0.2s ease;
+ }
+ 
+ .uk-dropbar.uk-open {
+   opacity: 1;
+   visibility: visible;
+ }
+ 
+ a.uk-button.uk-button-link {
+   text-transform: none;
+ }
+
+ /* 移动端优化：缩小字体和间距，避免右侧空白 */
+ @media (max-width: 640px) {
+     .uk-logo {
+         font-size: var(--tb-fs-lg);
+     }
+     .uk-navbar-nav a {
+         font-size: var(--tb-fs-xs);
+         padding: 0 4px;
+     }
+     .emoji-placeholder {
+         font-size: var(--tb-fs-lg);
+     }
+     /* 移动端用户名限宽省略，避免长英文用户名撑爆顶栏 */
+     .tb-nav-username {
+         max-width: 64px;
+         overflow: hidden;
+         text-overflow: ellipsis;
+         white-space: nowrap;
+         display: inline-block;
+         vertical-align: middle;
+     }
+ }
+
+/* 深色模式：html[data-theme="dark"] 时覆盖 UIkit 3.3.3 编译主题的关键颜色 */
+  /* 变量（--tb-*）已上移到 head 顶部的令牌块，亮暗两套同名常量在那里定义。 */
+  /* 根元素与 body 一起覆盖，确保整个视口（含内容不足一屏时的空白区）都是深色背景 */
+  html[data-theme="dark"],
+  html[data-theme="dark"] body {
+      background-color: var(--tb-bg) !important;
+      color: var(--tb-text) !important;
+  }
+  /* 通用表面容器 */
+  html[data-theme="dark"] .uk-card,
+  html[data-theme="dark"] .uk-card-default,
+  html[data-theme="dark"] .uk-card-secondary,
+  html[data-theme="dark"] .uk-dropbar,
+  html[data-theme="dark"] .uk-navbar-dropdown,
+  html[data-theme="dark"] .uk-modal-dialog,
+  html[data-theme="dark"] .uk-dropdown,
+  html[data-theme="dark"] .uk-offcanvas-bar,
+  html[data-theme="dark"] .uk-section,
+  html[data-theme="dark"] .uk-tile,
+  html[data-theme="dark"] .uk-panel,
+  html[data-theme="dark"] .uk-background-default,
+  html[data-theme="dark"] .uk-search-default .uk-search-input {
+      background-color: var(--tb-surface) !important;
+      color: var(--tb-text) !important;
+  }
+  html[data-theme="dark"] .uk-navbar-container {
+      background-color: var(--tb-navbar, var(--tb-surface)) !important;
+      color: var(--tb-text) !important;
+  }
+  html[data-theme="dark"] .uk-navbar-nav > li > a,
+  html[data-theme="dark"] .uk-card a,
+  html[data-theme="dark"] .uk-link,
+  /* 站名 logo 与普通导航项：此前只覆盖了 nav 链接，.uk-logo / .uk-navbar-item
+     仍是 UIkit 编译期的灰色 rgb(102,102,102)，深底上实测 2.57:1。 */
+  html[data-theme="dark"] .uk-logo,
+  html[data-theme="dark"] .uk-navbar-item,
+  html[data-theme="dark"] a.uk-button-link,
+  html[data-theme="dark"] .uk-navbar-dropdown-nav > li > a,
+  html[data-theme="dark"] .uk-dropdown-nav > li > a,
+  html[data-theme="dark"] .uk-list a {
+      color: var(--tb-text) !important;
+  }
+  /* 顶栏链接在深色下也用次要文字色：亮色块已经改成 secondary，
+     这里若保持 --tb-text（正文色），同一个顶栏在深浅两种模式下权重会跳一档。 */
+  html[data-theme="dark"] .uk-navbar-nav > li > a {
+      color: var(--tb-text-secondary) !important;
+  }
+  html[data-theme="dark"] .uk-navbar-nav > li > a:hover,
+  html[data-theme="dark"] .uk-card a:hover,
+  html[data-theme="dark"] .uk-navbar-dropdown-nav > li > a:hover,
+  html[data-theme="dark"] .uk-dropdown-nav > li > a:hover {
+      color: var(--tb-primary) !important;
+  }
+  html[data-theme="dark"] .uk-input,
+  html[data-theme="dark"] .uk-textarea,
+  html[data-theme="dark"] .uk-select {
+      background-color: var(--tb-surface-2) !important;
+      color: var(--tb-text) !important;
+      border-color: var(--tb-border) !important;
+  }
+  html[data-theme="dark"] .uk-input:focus,
+  html[data-theme="dark"] .uk-textarea:focus,
+  html[data-theme="dark"] .uk-select:focus {
+      border-color: var(--tb-primary) !important;
+  }
+  /* UIkit 的 .uk-form-label 编译期写死 color:#333，深色页上是「黑字压深底」——
+     登录/注册/找回密码的字段名几乎看不见（真机截图实测）。标签全站共用这个类，
+     统一走次要文字令牌；只覆盖深色，浅色的 #333 本来就好。 */
+  html[data-theme="dark"] .uk-form-label {
+      color: var(--tb-text-secondary) !important;
+  }
+  html[data-theme="dark"] .uk-text-muted,
+  html[data-theme="dark"] .uk-text-meta,
+  html[data-theme="dark"] .uk-text-secondary,
+  html[data-theme="dark"] .uk-text-muted a,
+  html[data-theme="dark"] .uk-text-small.uk-text-muted {
+      color: var(--tb-text-muted) !important;
+  }
+  html[data-theme="dark"] .uk-divider-icon::after,
+  html[data-theme="dark"] hr,
+  html[data-theme="dark"] .uk-table th,
+  html[data-theme="dark"] .uk-table td,
+  html[data-theme="dark"] .uk-list-divider > li:nth-child(n+2) {
+      border-color: var(--tb-border) !important;
+  }
+  html[data-theme="dark"] .uk-button-default {
+      background-color: var(--tb-surface-2) !important;
+      color: var(--tb-text) !important;
+      border-color: var(--tb-border) !important;
+  }
+  html[data-theme="dark"] .uk-modal-title,
+  html[data-theme="dark"] h1, html[data-theme="dark"] h2, html[data-theme="dark"] h3,
+  html[data-theme="dark"] h4, html[data-theme="dark"] h5, html[data-theme="dark"] h6,
+  html[data-theme="dark"] .uk-card-title {
+      color: var(--tb-text) !important;
+  }
+  html[data-theme="dark"] #math-captcha-modal .uk-modal-dialog {
+      background-color: var(--tb-surface) !important;
+      color: var(--tb-text) !important;
+  }
+  html[data-theme="dark"] #math-captcha-modal .captcha-equation-box {
+      background-color: var(--tb-surface-2) !important;
+      border-color: var(--tb-border) !important;
+  }
+  html[data-theme="dark"] #math-captcha-modal .math-captcha-modal-question {
+      color: var(--tb-text) !important;
+  }
+  html[data-theme="dark"] #math-captcha-modal #captcha-modal-answer {
+      background-color: var(--tb-surface) !important;
+      color: var(--tb-text) !important;
+      border-color: var(--tb-border) !important;
+  }
+  html[data-theme="dark"] #math-captcha-modal #captcha-modal-answer::placeholder {
+      color: var(--tb-text-muted) !important;
+  }
+  html[data-theme="dark"] #math-captcha-modal .uk-text-meta,
+  html[data-theme="dark"] #math-captcha-modal #captcha-modal-refresh {
+      color: var(--tb-text-muted) !important;
+  }
+  html[data-theme="dark"] #math-captcha-modal #captcha-modal-refresh:hover {
+      color: var(--tb-primary) !important;
+  }
+  /* 注意：不再在深色下用 `#fff !important` 强制覆盖 .uk-label 字色。
+     浅色/深色统一由下方的 .uk-label 令牌规则给 --tb-on-primary，
+     强制白色会把对比度压到 3.13:1，且 !important 让后续令牌无法纠正。 */
+  /* 自定义组件（探索页推荐卡片等）深色覆盖 */
+  html[data-theme="dark"] .recommend-card,
+  html[data-theme="dark"] .recommend-card:hover {
+      background-color: var(--tb-surface-2) !important;
+  }
+  html[data-theme="dark"] .explore-name a {
+      color: var(--tb-text) !important;
+  }
+  html[data-theme="dark"] .explore-name a:hover {
+      color: var(--tb-primary) !important;
+  }
+  html[data-theme="dark"] .explore-intro {
+      color: var(--tb-text-muted) !important;
+  }
+  /* 切换按钮图标切换（内联 SVG，不依赖 UIkit 图标库） */
+  #theme-toggle .tb-icon-light, #theme-toggle-mobile .tb-icon-light,
+  #theme-toggle .tb-icon-dark, #theme-toggle-mobile .tb-icon-dark {
+      display: inline-flex;
+      align-items: center;
+  }
+  #theme-toggle .tb-icon-light svg, #theme-toggle-mobile .tb-icon-light svg,
+  #theme-toggle .tb-icon-dark svg, #theme-toggle-mobile .tb-icon-dark svg { display: block; }
+  #theme-toggle .tb-icon-dark, #theme-toggle-mobile .tb-icon-dark { display: none; }
+  html[data-theme="dark"] #theme-toggle .tb-icon-light,
+  html[data-theme="dark"] #theme-toggle-mobile .tb-icon-light { display: none; }
+  html[data-theme="dark"] #theme-toggle .tb-icon-dark,
+  html[data-theme="dark"] #theme-toggle-mobile .tb-icon-dark { display: inline-flex; }
+
+/* 基础质感层：只调整外观（圆角/投影/字体/数字对齐），不改任何结构与布局。
+   颜色一律取自头部令牌，亮暗两套自动生效，因此这里不需要再写 html[data-theme="dark"] 分支。 */
+  /* 根元素与 body 同时上色：内容不足一屏时，body 之外的视口区域也要是同一底色 */
+  html,
+  body {
+      font-family: var(--tb-font);
+      background-color: var(--tb-bg);
+      /* 主题的整页背景：平铺图案(1) + 装饰层(10) + cover 背景图(1) = 12 层，顺序即绘制顺序。
+         下面四个列表的层数必须与 12 对齐：少一个就会循环取值，导致图层与 size/position 错位。 */
+      background-image: var(--tb-page-pattern), var(--tb-deco), var(--tb-page-image);
+      background-size: var(--tb-page-pattern-size), var(--tb-deco-size), cover;
+      background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat,
+          no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+      background-position: left top, var(--tb-deco-position), var(--tb-page-position, center center);
+      background-attachment: scroll, fixed, fixed, fixed, fixed, fixed, fixed, fixed, fixed, fixed,
+          fixed, fixed;
+      color: var(--tb-text);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+  }
+  /* 卡片：12px 圆角 + 一层极淡接触影 + 一层大扩散影（UIkit 默认的 0 5px 15px 偏硬） */
+  .uk-card {
+      border-radius: var(--tb-radius);
+  }
+  .uk-card-default {
+      background-color: var(--tb-surface);
+      box-shadow: var(--tb-shadow);
+  }
+  .uk-card-default.uk-card-hover:hover {
+      box-shadow: var(--tb-shadow-hover);
+  }
+  .uk-card-header {
+      border-radius: var(--tb-radius) var(--tb-radius) 0 0;
+  }
+  .uk-card-footer {
+      border-radius: 0 0 var(--tb-radius) var(--tb-radius);
+  }
+  .uk-card,
+  .uk-button,
+  .uk-alert,
+  .uk-label {
+      transition: box-shadow 0.18s ease, background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+  }
+  /* 交互元素：统一 8px 圆角，标签 6px */
+  .uk-button {
+      border-radius: var(--tb-radius-sm);
+  }
+  .uk-input,
+  .uk-select,
+  .uk-textarea,
+  .uk-form-small,
+  .uk-search-input {
+      border-radius: var(--tb-radius-sm);
+  }
+  .uk-label {
+      border-radius: var(--tb-radius-xs);
+  }
+  /* 提示条：编辑式细线便签，不用 UIkit 的饱和色块 + 大圆角。
+     全站模板混用「带 .uk-alert 基类」与「只写修饰类」两种写法，五个选择器都列全，
+     否则 base/alert.html 那四条会完全没有内边距。语义只靠左竖线、淡底和字色表达。 */
+  .uk-alert,
+  .uk-alert-primary,
+  .uk-alert-success,
+  .uk-alert-warning,
+  .uk-alert-danger {
+      position: relative;
+      margin: 0 0 20px;
+      padding: 10px 38px 10px 14px;
+      border: 1px solid var(--tb-border);
+      border-left: 2px solid var(--tb-text-muted);
+      border-radius: 2px;
+      font-size: var(--tb-fs-md);
+      line-height: 1.7;
+  }
+  .uk-alert { background: var(--tb-surface-2); color: var(--tb-text); }
+  .uk-alert-primary { background: var(--tb-primary-weak); border-left-color: var(--tb-primary); color: var(--tb-primary); }
+  .uk-alert-success { background: var(--tb-success-weak); border-left-color: var(--tb-success-text); color: var(--tb-success-text); }
+  .uk-alert-warning { background: var(--tb-warn-weak); border-left-color: var(--tb-warn-text); color: var(--tb-warn-text); }
+  .uk-alert-danger  { background: var(--tb-danger-weak); border-left-color: var(--tb-danger-text); color: var(--tb-danger-text); }
+  .uk-alert-close {
+      top: 50%;
+      right: 12px;
+      transform: translateY(-50%);
+      color: var(--tb-text-muted);
+      opacity: .72;
+  }
+  .uk-alert-close:hover,
+  .uk-alert-close:focus { color: var(--tb-text); opacity: 1; }
+  /* 弹窗与全站「便签 / 纸张」语言对齐：2px 圆角 + 发丝边框，不用 12px 圆角的大白框。
+     标题统一成小节标签的字重与字距，避免每个弹窗各写一套。 */
+  .uk-modal-dialog {
+      border: 1px solid var(--tb-border);
+      border-radius: 2px;
+      box-shadow: 0 14px 44px rgba(20, 22, 26, .22);
+  }
+  .uk-modal-title {
+      font-size: var(--tb-fs-lg);
+      font-weight: 650;
+      letter-spacing: -.01em;
+  }
+  .uk-modal-header {
+      border-bottom: 1px solid var(--tb-border);
+      background: transparent;
+  }
+  .uk-modal-footer {
+      border-top: 1px solid var(--tb-border);
+      background: transparent;
+  }
+  .uk-modal-body { padding: 22px 24px; }
+  .uk-dropdown,
+  .uk-navbar-dropdown {
+      border-radius: var(--tb-radius-sm);
+      box-shadow: var(--tb-shadow);
+  }
+  .uk-navbar-container:not(.uk-navbar-transparent) {
+      background-color: var(--tb-navbar, var(--tb-surface));
+  }
+  /* 顶栏导航：UIkit 默认用 rgba(0,0,0,.5)，在纯白上实测只有 2.68:1（AA 需 4.5）。
+     改用次要文字色（6.05:1），hover / 当前页走主色；暗色由下方 dark 分支统一接管。 */
+  .uk-navbar-nav > li > a {
+      color: var(--tb-text-secondary);
+  }
+  .uk-navbar-nav > li > a:hover,
+  .uk-navbar-nav > li.uk-active > a {
+      color: var(--tb-primary);
+  }
+  /* 键盘可达性：仅在键盘聚焦时出现描边，鼠标点击不出现 */
+  .uk-button:focus-visible,
+  .uk-navbar-nav > li > a:focus-visible,
+  .uk-logo:focus-visible {
+      outline: 2px solid var(--tb-primary);
+      outline-offset: 2px;
+  }
+  /* 次要文字统一走令牌，避免 #999 / #8a919c 混用。
+     ⚠️ 必须 !important：UIkit 3.3.3 自带 .uk-text-muted{color:#999!important}，
+     普通声明一律压不过它（踩过：规则写了但全站仍是 #999，实测 2.85:1）。 */
+  .uk-text-muted,
+  .uk-text-meta {
+      color: var(--tb-text-muted) !important;
+  }
+  
+/* 主题选择器（设置页）：色块 + 名称。纯展示，不参与主题令牌，所以放在基础层。 */
+.tb-theme-hint {
+    margin: 0 0 6px;
+    font-size: var(--tb-fs-xs);
+    color: var(--tb-text-muted);
+}
+.tb-theme-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 8px;
+    margin: 8px 0 2px;
+}
+.tb-theme-opt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 9px;
+    border: 1px solid var(--tb-border);
+    border-radius: var(--tb-radius-sm);
+    cursor: pointer;
+}
+.tb-theme-opt:hover {
+    background-color: var(--tb-surface-hover);
+}
+.tb-theme-opt input {
+    margin: 0;
+}
+.tb-theme-swatch {
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    border-radius: var(--tb-radius-xs);
+    border: 1px solid var(--tb-border);
+    background-color: var(--tb-surface-2);
+}
+/* 选中态用描边而不是 :has()，兼容老 WebView */
+.tb-theme-opt input:checked + .tb-theme-swatch {
+    outline: 2px solid var(--tb-primary);
+    outline-offset: 1px;
+}
+.tb-theme-name {
+    font-size: var(--tb-fs-xs);
+    line-height: 1.3;
+}
+.tb-theme-opt input:checked ~ .tb-theme-name {
+    color: var(--tb-primary);
+}
+
+/* UIkit 组件跟随主题色：UIkit 3.3.3 的主色是编译期常量（写死在 uikit.min.css 里），
+   CSS 变量注入不进去，只能按组件逐个覆盖成 var(--tb-primary)。
+   少了这段，换主题后会出现「页面变粉、按钮还蓝」。 */
+a, .uk-link {
+    color: var(--tb-primary);
+}
+a:hover, .uk-link:hover {
+    color: var(--tb-primary);
+}
+.uk-button-primary {
+    background-color: var(--tb-primary);
+    color: var(--tb-on-primary);
+}
+.uk-button-primary:hover,
+.uk-button-primary:focus {
+    background-color: var(--tb-primary);
+    filter: brightness(1.07);
+}
+.uk-checkbox:checked,
+.uk-checkbox:indeterminate,
+.uk-radio:checked {
+    background-color: var(--tb-primary);
+    border-color: transparent;
+}
+/* 胶囊按钮/状态标签（提问管理里的「置顶」「未回答」，投票的「已参与」）也走主色。
+   danger / warning / success / secondary 是语义色，必须用 :not() 排除——
+   同特异性下 base.css 在 UIkit 之后加载，不排除会把它们一并刷成主色。 */
+.uk-label:not(.uk-label-danger):not(.uk-label-warning):not(.uk-label-success):not(.uk-label-secondary) {
+    background-color: var(--tb-primary);
+    color: var(--tb-on-primary);
+}
+.uk-input:focus,
+.uk-select:focus,
+.uk-textarea:focus {
+    border-color: var(--tb-primary);
+}
+.uk-tab > .uk-active > a {
+    border-color: var(--tb-primary);
+}
+.uk-text-primary {
+    color: var(--tb-primary) !important;
+}
+
+/* 轻量胶囊：用于投票类型、热门标签等「只是分类信息」的位置。
+   实心 uk-label 一屏多个会变成一排色块，这里统一降级为浅底 + 次要色文字。 */
+.tb-chip {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: var(--tb-radius-xs);
+    background-color: var(--tb-surface-2);
+    color: var(--tb-text-secondary);
+    font-size: var(--tb-fs-xs);
+    line-height: 1.7;
+    white-space: nowrap;
+}
+a.tb-chip:hover {
+    background-color: var(--tb-primary-weak);
+    color: var(--tb-primary);
+    text-decoration: none;
+}
+
+/* 统计/日期等数字列等宽对齐，避免刷新时左右跳动 */
+  .uk-table,
+  .tb-num {
+      font-variant-numeric: tabular-nums;
+  }
+
+  /* 编辑式页面的小抬头：全大写 + 宽字距，单独一行压在标题上方。
+     首页、探索页共用；后面的页逐步收过来，别再各自写一份。 */
+  .tb-eyebrow {
+      margin: 0 0 20px;
+      font-size: var(--tb-fs-xs);
+      font-weight: 600;
+      letter-spacing: .2em;
+      color: var(--tb-text-muted);
+  }
+
+  /* 文字按钮：次要动作的统一形态（下划线，hover 转主色）。
+     编辑式页面里一屏最多一个实心按钮，其余动作都走这一档。 */
+  .tb-btn-text {
+      font-size: var(--tb-fs-md);
+      color: var(--tb-text);
+      text-decoration: none;
+      border-bottom: 1px solid var(--tb-text);
+      padding-bottom: 1px;
+      transition: color .16s ease, border-color .16s ease;
+  }
+  .tb-btn-text:hover,
+  .tb-btn-text:focus {
+      color: var(--tb-primary);
+      border-bottom-color: var(--tb-primary);
+      text-decoration: none;
+  }
+
+  /* 空状态：一句安静的话。用整块彩色告警表达「这里还没有内容」，
+     会被读成「出错了」—— 错误提示才需要那种强度。 */
+  .tb-empty {
+      margin: 40px 0 8px;
+      text-align: center;
+      font-size: var(--tb-fs-md);
+      line-height: 1.8;
+      color: var(--tb-text-muted);
+  }
+
+/* ── 编辑式共用：实心主按钮 ─────────────────────────────────
+   一屏只留一个实心块，用墨色而不是主色；主色让给数字和细线。
+   原定义在 home.html 的内联 <style> 里，认证页也要用，统一收到这里。
+   注意同时供 <a> 与 <button> 使用，所以 font-family / border / appearance
+   都要显式写，别让浏览器默认样式或 UIkit 的 button 规则插进来。 */
+.tb-btn-solid {
+    display: inline-block;
+    padding: 13px 26px;
+    border: 0;
+    border-radius: 2px;
+    background: var(--tb-text);
+    color: var(--tb-bg);
+    font-family: inherit;
+    font-size: var(--tb-fs-md);
+    line-height: 1.5;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+    transition: opacity .18s ease;
+}
+.tb-btn-solid:hover,
+.tb-btn-solid:focus {
+    color: var(--tb-bg);
+    text-decoration: none;
+    opacity: .84;
+}
+.tb-btn-solid:focus-visible {
+    outline: 2px solid var(--tb-primary);
+    outline-offset: 3px;
+}
+
+/* ── 认证页：左品牌栏 + 右表单栏，中间一条细线 ────────────────
+   原来五页都是 UIkit 的 fieldset + legend + 一排带框输入框，和已经改成
+   编辑式的首页 / 探索页放在一起像两个站点。现在层级只由字号、细线和
+   留白建立：无卡片、无输入框边框。表单结构本身（id="form"、CSRF、
+   三种验证码分支、TOTP formaction）一律不动，它们是公共脚本的钩子。 */
+.tb-auth {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
+    gap: 64px;
+    padding: 52px 0 24px;
+}
+.tb-auth-intro { min-width: 0; }
+.tb-auth-intro h1 {
+    margin: 0;
+    font-size: clamp(36px, 5vw, 58px);
+    line-height: 1.1;
+    letter-spacing: -.045em;
+    font-weight: 800;
+    color: var(--tb-text);
+}
+.tb-auth-lede {
+    margin: 24px 0 0;
+    max-width: 24em;
+    font-size: var(--tb-fs-lg);
+    line-height: 1.9;
+    color: var(--tb-text-secondary);
+}
+.tb-auth-rule {
+    width: 52px;
+    height: 3px;
+    margin-top: 28px;
+    background: var(--tb-primary);
+}
+.tb-auth-points {
+    margin-top: 40px;
+    border-bottom: 1px solid var(--tb-border);
+}
+.tb-auth-point {
+    display: grid;
+    grid-template-columns: 46px minmax(0, 1fr);
+    gap: 20px;
+    align-items: baseline;
+    padding: 15px 0;
+    border-top: 1px solid var(--tb-border);
+}
+.tb-auth-point p {
+    margin: 0;
+    font-size: var(--tb-fs-md);
+    line-height: 1.8;
+    color: var(--tb-text-muted);
+}
+
+/* 右栏：一条左细线，不做卡片 */
+.tb-auth-main {
+    min-width: 0;
+    border-left: 1px solid var(--tb-border);
+    padding-left: 46px;
+}
+.tb-auth-caption {
+    margin: 0 0 22px;
+    font-size: var(--tb-fs-md);
+    line-height: 1.85;
+    color: var(--tb-text-muted);
+}
+.tb-auth-alert { margin-bottom: 8px; }
+.tb-auth-alert .uk-alert { margin-bottom: 10px; }
+
+/* 字段：左标签 + 右输入，输入列自带一条细线。
+   线只画在输入列而不是贯穿整行：第一次截图里整行一条线、输入框又完全透明，
+   六个字段看起来只是「标签 + 分隔线」的说明列表，用户根本不知道点哪里填写。 */
+.tb-field {
+    display: grid;
+    grid-template-columns: 90px minmax(0, 1fr);
+    gap: 16px;
+    align-items: baseline;
+    padding: 11px 0;
+}
+.tb-field > label {
+    font-size: var(--tb-fs-xs);
+    font-weight: 600;
+    letter-spacing: .06em;
+    line-height: 1.7;
+    color: var(--tb-text-muted);
+}
+.tb-field input,
+.tb-field select {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    border-bottom: 1px solid var(--tb-border);
+    border-radius: 0;
+    background: transparent;
+    padding: 3px 0 5px;
+    font-family: inherit;
+    font-size: var(--tb-fs-lg);
+    line-height: 1.6;
+    color: var(--tb-text);
+    outline: none;
+    box-shadow: none;
+    -webkit-appearance: none;
+    appearance: none;
+    transition: border-color .18s ease;
+}
+.tb-field input:focus,
+.tb-field select:focus { border-bottom-color: var(--tb-primary); }
+.tb-field input::placeholder { color: var(--tb-text-muted); opacity: .7; }
+.tb-field select {
+    padding-right: 20px;
+    cursor: pointer;
+    /* appearance:none 后原生箭头消失，用两支实心三角自己拼一个 V */
+    background-image:
+        linear-gradient(45deg, transparent 50%, var(--tb-text-muted) 50%),
+        linear-gradient(135deg, var(--tb-text-muted) 50%, transparent 50%);
+    background-position: calc(100% - 12px) 52%, calc(100% - 7px) 52%;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+}
+/* Chrome 自动填充会强行铺一层浅黄底，细线输入框上会冒出一块突兀的色板。
+   长过渡把它的背景色推迟到本次会话之后，文字颜色仍走令牌。 */
+.tb-field input:-webkit-autofill,
+.tb-field input:-webkit-autofill:hover,
+.tb-field input:-webkit-autofill:focus {
+    -webkit-text-fill-color: var(--tb-text);
+    transition: background-color 5000s ease-in-out 0s;
+}
+/* 域名一栏的完整网址说明放在输入框下方，字号比 label 再小一档：
+   它只是辅助信息，不该和字段名抢层级。grid-column:2 让它落到第二行右列。 */
+.tb-field .tb-auth-hint {
+    grid-column: 2;
+    margin: 7px 0 0;
+    font-size: var(--tb-fs-xs);
+    line-height: 1.7;
+    color: var(--tb-text-muted);
+}
+.tb-auth-domain-sep {
+    color: var(--tb-primary);
+    font-weight: 600;
+}
+
+/* 规则同意：一行细字，不做色块 */
+.tb-auth-agree {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-top: 20px;
+    font-size: var(--tb-fs-md);
+    line-height: 1.7;
+    color: var(--tb-text-muted);
+}
+.tb-auth-agree input[type="checkbox"] {
+    flex: 0 0 auto;
+    margin: 4px 0 0;
+    accent-color: var(--tb-primary);
+}
+.tb-auth-agree a { color: var(--tb-primary); }
+
+.tb-auth-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 22px;
+    margin-top: 30px;
+}
+.tb-auth-actions .tb-btn-text {
+    color: var(--tb-text-secondary);
+    border-bottom-color: var(--tb-text-secondary);
+}
+.tb-auth-switch {
+    margin-top: 36px;
+    padding-top: 18px;
+    border-top: 1px solid var(--tb-border);
+    font-size: var(--tb-fs-md);
+    color: var(--tb-text-muted);
+}
+.tb-auth-switch a {
+    color: var(--tb-primary);
+    text-decoration: none;
+    border-bottom: 1px solid transparent;
+    transition: border-color .16s ease;
+}
+.tb-auth-switch a:hover {
+    text-decoration: none;
+    border-bottom-color: var(--tb-primary);
+}
+.tb-auth-note {
+    margin: 0 0 6px;
+    font-size: var(--tb-fs-lg);
+    line-height: 1.9;
+    color: var(--tb-text-secondary);
+}
+
+@media (max-width: 860px) {
+    .tb-auth {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 26px;
+        padding-top: 34px;
+    }
+    .tb-auth-intro h1 { font-size: clamp(30px, 8vw, 40px); }
+    .tb-auth-lede { margin-top: 14px; font-size: var(--tb-fs-md); }
+    .tb-auth-rule { margin-top: 18px; }
+    /* 手机首屏还给表单：编号速览只是品牌装饰，不值得把输入框顶到第二屏 */
+    .tb-auth-points { display: none; }
+    .tb-auth-main {
+        border-left: 0;
+        border-top: 1px solid var(--tb-border);
+        padding-left: 0;
+        padding-top: 24px;
+    }
+    .tb-field { grid-template-columns: 76px minmax(0, 1fr); gap: 12px; }
+}
+
+  /* 图片上传条：原为 item/new-question 两处各写一份内联 style（写死 #f8f8f8，深色下露白），
+     收敛到一处并走令牌，亮暗自动适配 */
+  .tb-img-uploader {
+      width: 100%;
+      background-color: var(--tb-surface-2);
+      display: flex;
+      padding-top: 5px;
+      padding-bottom: 5px;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 5px;
+  }
+  /* 背景图封面（提问箱主页）：渐变遮罩，保证用户自选文字色叠加后仍可读。
+     默认浅色遮罩（页面 .uk-light 补丁把文字兜底成深色）；若箱主选了浅色文字，
+     question/list.html 会按亮度加上 .tb-cover-dark 换成深色遮罩。 */
+  .tb-cover {
+      position: relative;
+      border-radius: var(--tb-radius) var(--tb-radius) 0 0;
+      overflow: hidden;
+  }
+  /* ⚠️ 必须带 .uk-flex 复合选择器：UIkit 3.3.3 里有
+     .uk-flex::after,.uk-flex::before{display:none}（优先级 0,2,0），
+     会把这个遮罩伪元素整个干掉——不报错、只是什么都不显示（踩过一次）。
+     单写 .tb-cover::after 优先级不够，会被它压回 display:none。 */
+  .tb-cover::after,
+  .tb-cover.uk-flex::after {
+      content: "";
+      display: block;
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      /* 四段渐变而不是「从透明到实色」：名字/简介落在封面的中上部，旧写法在那里
+         几乎还是原图，浅色皮肤配浅色封面时白字直接消失（实拍过）。现在中段也有底色，
+         整块仍能看出背景图，但文字任何时候都有对比。 */
+      background: linear-gradient(180deg,
+          rgba(255, 255, 255, 0.30) 0%,
+          rgba(255, 255, 255, 0.24) 45%,
+          rgba(255, 255, 255, 0.30) 75%,
+          rgba(255, 255, 255, 0.52) 100%);
+      pointer-events: none;
+  }
+  .tb-cover.tb-cover-dark::after {
+      background: linear-gradient(180deg,
+          rgba(0, 0, 0, 0.38) 0%,
+          rgba(0, 0, 0, 0.28) 45%,
+          rgba(0, 0, 0, 0.38) 75%,
+          rgba(0, 0, 0, 0.54) 100%);
+  }
+  /* 深色主题：封面统一走深色遮罩。
+     箱主选的文字色是按亮色页面调的（多半是深灰），深色页上再压白色遮罩就成了
+     「一块发白的画布 + 一排深灰字」，和整页割裂。这里强制深遮罩 + 浅色文字；
+     箱主的自定义颜色只在亮色下生效。!important 是为了压过 JS 写入的行内 color。 */
+  html[data-theme="dark"] .tb-cover::after,
+  html[data-theme="dark"] .tb-cover.uk-flex::after {
+      background: linear-gradient(180deg,
+          rgba(0, 0, 0, 0.44) 0%,
+          rgba(0, 0, 0, 0.34) 45%,
+          rgba(0, 0, 0, 0.46) 75%,
+          rgba(0, 0, 0, 0.60) 100%);
+  }
+  html[data-theme="dark"] .tb-cover h3,
+  html[data-theme="dark"] .tb-cover p {
+      color: #fff !important;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55), 0 2px 16px rgba(0, 0, 0, 0.45);
+  }
+  .tb-cover > * {
+      position: relative;
+      z-index: 1;
+  }
+  .tb-cover h3,
+  .tb-cover p {
+      text-shadow: 0 1px 2px rgba(255, 255, 255, 0.75), 0 2px 14px rgba(255, 255, 255, 0.55);
+  }
+  .tb-cover.tb-cover-dark h3,
+  .tb-cover.tb-cover-dark p {
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.50), 0 2px 16px rgba(0, 0, 0, 0.38);
+  }
+  /* 尊重系统的减少动效设置 */
+  @media (prefers-reduced-motion: reduce) {
+      .uk-card,
+      .uk-button,
+      .emoji-placeholder {
+          transition: none;
+          animation: none;
+      }
+  }
+
+/* 顶栏自适应：导航全部直接显示，窄屏时分级缩小字号/间距，保证英文/日文等长文字不溢出 */
+  .uk-navbar-nav a {
+      font-size: var(--tb-fs-md);
+      padding: 0 10px;
+  }
+  /* 未登录移动端占位：桌面端隐藏，仅 ≤640px 显示（见下方 media 查询）。
+     桌面端布局与改动前完全一致，不受影响。 */
+  .tb-mobile-balancer { display: none; }
+  /* 桌面端保持 UIkit 原生居中三列布局（无需额外 CSS） */
+  .tb-navbar .uk-logo {
+      white-space: nowrap;
+  }
+  @media (max-width: 1200px) {
+      .uk-navbar-nav a {
+          font-size: var(--tb-fs-md);
+          padding: 0 8px;
+      }
+  }
+  @media (max-width: 1000px) {
+      .uk-navbar-nav a {
+          font-size: var(--tb-fs-xs);
+          padding: 0 6px;
+      }
+      .uk-logo {
+          font-size: var(--tb-fs-lg);
+      }
+      /* 登录用户名限宽，过长省略号截断 */
+      .tb-nav-username {
+          max-width: 110px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          display: inline-block;
+          vertical-align: middle;
+      }
+  }
+  @media (max-width: 800px) {
+      .uk-navbar-nav a {
+          font-size: var(--tb-fs-xs);
+          padding: 0 4px;
+      }
+      .uk-logo {
+          font-size: var(--tb-fs-lg);
+      }
+      .tb-nav-username {
+          max-width: 80px;
+      }
+  }
+  /* 手机端（≤640px）：沿用 UIkit 桌面端 navbar 的原生三列定位。
+     不再重写 .uk-navbar-center / center-left / center-right 的定位，
+     避免 logo 被挤到下一行；底部语言与深色模式按钮仍由下方独立栏承载。 */
+  @media (max-width: 640px) {
+      .tb-navbar {
+          position: relative;
+          min-height: 56px;
+          overflow: visible;
+      }
+      .tb-navbar > .uk-navbar-center {
+          position: relative !important;
+          top: auto !important;
+          left: auto !important;
+          right: auto !important;
+          bottom: auto !important;
+          transform: none !important;
+          display: flex !important;
+          align-items: center;
+          justify-content: center;
+          width: 100%;
+          min-height: 56px;
+          white-space: nowrap;
+          flex-wrap: nowrap;
+      }
+      .tb-navbar .uk-navbar-center-left,
+      .tb-navbar .uk-navbar-center-right {
+          position: static !important;
+          top: auto !important;
+          left: auto !important;
+          right: auto !important;
+          bottom: auto !important;
+          transform: none !important;
+          display: flex !important;
+          align-items: center;
+          /* 允许收缩：英文导航文案比中文长，flex:0 0 auto 会把左右两栏一起撑出屏幕。 */
+          flex: 0 1 auto;
+          min-width: 0;
+          white-space: nowrap;
+      }
+      .tb-navbar .uk-navbar-center-left > div,
+      .tb-navbar .uk-navbar-center-right > div {
+          display: flex;
+          align-items: center;
+          min-width: 0;
+          white-space: nowrap;
+      }
+      .tb-navbar .uk-navbar-nav {
+          display: flex;
+          flex-wrap: nowrap;
+          flex: 0 1 auto;
+          min-width: 0;
+      }
+      .tb-navbar .uk-navbar-nav > li {
+          min-width: 0;
+      }
+      .tb-navbar .uk-navbar-nav > li > a {
+          overflow: hidden;
+          text-overflow: ellipsis;
+      }
+      .tb-navbar .uk-navbar-nav > li > a,
+      .tb-navbar .uk-logo {
+          white-space: nowrap;
+      }
+      /* 未登录：移动端显示与「我的」等宽的隐藏占位，使左栏「探索+占位」与
+         右栏「注册/登录」两项等宽，logo 真正居中，左右视觉平衡 */
+      .tb-mobile-balancer { display: block; }
+  }
+  /* 英文移动端不做「中文等宽配平」：占位项只为中文导航配平，英文下反而多占宽度。 */
+  @media (max-width: 640px) {
+      html[lang="en"] .tb-mobile-balancer { display: none; }
+  }
+  /* 超窄屏英文：隐藏 logo 后缀，给导航让出宽度。
+     英文文案更长，375px 实测 scrollWidth 422 / clientWidth 375（溢出 47px），
+     导航项被切出屏幕；中文没有这么长，不做无差别隐藏。 */
+  @media (max-width: 430px) {
+      html[lang="en"] .tb-logo-suffix { display: none; }
+  }
+
+/* 标签样式的按钮（管理页置顶等）：
+   尺寸完全继承 .uk-label（font-size/padding/line-height/text-transform 等），
+   仅覆盖 button 元素特有的默认样式（边框/字体族/光标等），保证与相邻 span 标签完全一致。 */
+  .tb-label-btn {
+      border: none !important;
+      cursor: pointer;
+      font-family: inherit;
+      margin: 0;
+      vertical-align: middle;
+      outline: none;
+      background-image: none;
+      box-sizing: border-box;
+      -webkit-appearance: none;
+      appearance: none;
+  }
+  .tb-label-btn:hover {
+      opacity: 0.85;
+  }
+  .tb-label-btn:focus-visible {
+      outline: 2px solid var(--tb-primary);
+      outline-offset: 2px;
+  }
+  /* 页脚：原先四行右对齐，其中「盘/公告板/聊天室/监控板/导航页」与本页无关，
+     却出现在每页底部、还比正文更靠右抢眼。收成两行居中：
+     「规则 · 数据 · 站长 · 更多站点」+「版本 · 运行时长」。 */
+  .tb-footer {
+      padding: 30px 0 26px;
+      line-height: 1.9;
+  }
+  .tb-footer-main a,
+  .tb-footer-more-list a {
+      color: var(--tb-text-muted);
+  }
+  .tb-footer-main a:hover,
+  .tb-footer-more-list a:hover {
+      color: var(--tb-primary);
+  }
+  .tb-footer-sep {
+      margin: 0 4px;
+      color: var(--tb-text-muted);
+      opacity: 0.45;
+  }
+  .tb-footer-more {
+      display: inline;
+  }
+  .tb-footer-more > summary {
+      display: inline;
+      cursor: pointer;
+      list-style: none;
+      font-weight: inherit;
+      color: var(--tb-text-muted);
+  }
+  .tb-footer-more > summary::-webkit-details-marker {
+      display: none;
+  }
+  .tb-footer-more > summary:hover {
+      color: var(--tb-primary);
+  }
+  /* 小三角与「筛选」一致：两段边框画，避免各平台 ▾ 字形差异 */
+  .tb-footer-more > summary::after {
+      content: "";
+      display: inline-block;
+      width: 5px;
+      height: 5px;
+      margin-left: 5px;
+      border-right: 1.5px solid currentColor;
+      border-bottom: 1.5px solid currentColor;
+      transform: translateY(-2px) rotate(45deg);
+  }
+  .tb-footer-more[open] > summary::after {
+      transform: translateY(1px) rotate(-135deg);
+  }
+  .tb-footer-more-list {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 2px 16px;
+      margin-top: 5px;
+  }
+  .tb-footer-meta {
+      margin-top: 8px;
+      font-size: var(--tb-fs-xs);
+  }
+  /* 公开页置顶小图标：仅一个图钉，不占行高、不影响原布局 */
+  .tb-pin-flag {
+      font-size: 0.9em;
+      margin-right: 4px;
+      vertical-align: -1px;
+      cursor: default;
+  }
+
+/* Markdown 渲染排版（问题/回答/追问正文，左对齐以保留排版格式） */
+  /* 纯文本列表：保留换行与连续空格（pre-wrap），不渲染 Markdown 大字号/彩色 */
+  .tb-preline {
+      white-space: pre-wrap;
+  }
+  /* 纯文本列表：超过 5 行截断并显示省略号（不足 5 行则完整显示） */
+  .tb-clamp-5 {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 5;
+      overflow: hidden;
+  }
+  /* 提问历史行（箱主页 / 单题页 / 找不到页共用）：
+     正文是主信息（14px 常规字色），时间与入口退到第二层。
+     旧版把正文压成 12px 灰字、却把「查看回答」做成描边按钮，一屏里全是按钮没有内容。
+
+     正文固定三行高度：条目高度只取决于这一处，不会因为内容长短参差不齐 ——
+     长摘要截断到三行，短摘要留白补齐，整列节奏一致。 */
+  .tb-q-row-text {
+      margin: 0;
+      font-size: var(--tb-fs-md);
+      line-height: 1.55;
+      color: var(--tb-text);
+      -webkit-line-clamp: 3;
+      min-height: calc(1.55em * 3);
+  }
+  .tb-q-row-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 8px;
+      font-size: var(--tb-fs-xs);
+      color: var(--tb-text-muted);
+  }
+  .tb-q-row-link {
+      flex: 0 0 auto;
+      color: var(--tb-primary);
+      font-size: var(--tb-fs-xs);
+      text-decoration: none;
+      white-space: nowrap;
+  }
+  .tb-q-row-link:hover { text-decoration: underline; }
+  .md-body {
+      line-height: 1.7;
+      text-align: left;
+      word-break: break-word;
+      /* 网格/弹性父容器里的文本块必须显式允许收缩，否则长代码行会把整栏撑宽，
+         代码块就会溢出提问/回答框（父容器 min-width:0 只解决到这一层）。 */
+      min-width: 0;
+      max-width: 100%;
+  }
+  .md-body p { margin: 0.5em 0; }
+  .md-body h1, .md-body h2, .md-body h3,
+  .md-body h4, .md-body h5, .md-body h6 {
+      margin: 0.8em 0 0.4em;
+      font-weight: 600;
+      line-height: 1.4;
+  }
+  .md-body ul, .md-body ol { padding-left: 1.6em; margin: 0.5em 0; }
+  .md-body li { margin: 0.2em 0; }
+  .md-body blockquote {
+      border-left: 3px solid #d3d1c7;
+      margin: 0.6em 0;
+      padding: 0.2em 1em;
+      color: #5f5e5a;
+  }
+  .md-body pre {
+      background: #f5f5f5;
+      padding: 0.8em 1em;
+      border-radius: var(--tb-radius-xs);
+      /* 长代码行横向滚动而不撑破容器：max-width 约束自身，white-space: pre 保留缩进，
+         overflow-x 负责滚动。三者缺一都会让 pre 溢出到框外。 */
+      max-width: 100%;
+      overflow-x: auto;
+      white-space: pre;
+      margin: 0.6em 0;
+  }
+  .md-body code {
+      background: #f0f0f0;
+      padding: 0.1em 0.35em;
+      border-radius: var(--tb-radius-xs);
+      font-size: 0.9em;
+  }
+  .md-body pre code {
+      background: none;
+      padding: 0;
+      white-space: pre;
+      font-size: 0.86em;
+      line-height: 1.65;
+  }
+  .md-body img { max-width: 100%; height: auto; }
+  /* 宽表格同样横向滚动，避免把整栏撑开 */
+  .md-body table {
+      border-collapse: collapse;
+      margin: 0.6em 0;
+      max-width: 100%;
+      display: block;
+      overflow-x: auto;
+  }
+  /* 定义列表：blackfriday 会输出 dl/dt/dd，此前被白名单丢弃、只剩纯文本 */
+  .md-body dl { margin: 0.6em 0; }
+  .md-body dt { font-weight: 600; margin-top: 0.4em; }
+  .md-body dd { margin: 0.15em 0 0 1.4em; color: var(--tb-text-secondary); }
+  .md-body sup, .md-body sub { font-size: 0.75em; line-height: 0; }
+  /* 任务列表：不用 input（白名单里没有表单控件），用伪元素画方框 */
+  .md-body li.md-task,
+  .md-body li.md-task-done { list-style: none; margin-left: -1.3em; }
+  .md-body li.md-task::before,
+  .md-body li.md-task-done::before {
+      content: "";
+      display: inline-block;
+      width: 0.95em;
+      height: 0.95em;
+      margin-right: 0.5em;
+      vertical-align: -0.1em;
+      border: 1px solid var(--tb-border-strong, var(--tb-border));
+      border-radius: 2px;
+      background: var(--tb-surface);
+  }
+  .md-body li.md-task-done::before {
+      background: var(--tb-text);
+      border-color: var(--tb-text);
+  }
+  .md-body li.md-task-done { color: var(--tb-text-muted); }
+  .md-body th, .md-body td {
+      border: 1px solid #ddd;
+      padding: 0.4em 0.8em;
+  }
+  .md-body hr { margin: 1em 0; }
+  html[data-theme="dark"] .md-body blockquote {
+      border-color: #3a404c;
+      color: #8b93a1;
+  }
+  html[data-theme="dark"] .md-body pre,
+  html[data-theme="dark"] .md-body code { background: #2d323c; }
+  html[data-theme="dark"] .md-body th,
+  html[data-theme="dark"] .md-body td { border-color: #3a404c; }
+
+/* 投票结果占比条：模板已改用 UIkit 3 原生 <progress class="uk-progress" value max>，
+   这里只把默认的 15px 高 / 500px 圆角 / 20px 外边距收紧到与页面一致的规格。
+   （原先为 UIkit 2 的 .uk-progressbar 结构打的补丁已删除） */
+.uk-progress {
+    height: 10px;
+    margin: 0;
+    border-radius: var(--tb-radius-xs);
+    background-color: var(--tb-surface-2);
+}
+.uk-progress::-webkit-progress-bar {
+    background-color: var(--tb-surface-2);
+    border-radius: var(--tb-radius-xs);
+}
+.uk-progress::-webkit-progress-value {
+    /* 两端都圆：值 100% 时若只圆左边，右端方角会顶出轨道圆角 */
+    background-color: var(--tb-primary);
+    border-radius: var(--tb-radius-xs);
+}
+.uk-progress::-moz-progress-bar {
+    background-color: var(--tb-primary);
+    border-radius: var(--tb-radius-xs);
+}
+
+/* 站内公告：配置驱动（conf/app.ini [announcement]），位于导航栏下方、正文之上。
+   时间窗由服务端判定，窗口外模板整块不渲染，因此这里不需要任何隐藏状态类。 */
+/* 与下方正文的间距挂在容器上：UIkit 的 `.uk-container > :last-child { margin-bottom: 0 }`
+   会把公告条自身的 margin-bottom 清零，表现为公告紧贴下方卡片（改动前就是这样）。 */
+.tb-announce-wrap {
+    margin-bottom: 20px;
+}
+.tb-announce {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 0;
+    padding: 10px 14px;
+    border: 1px solid var(--tb-border);
+    border-left: 2px solid var(--tb-primary);
+    border-radius: 2px;
+    background: var(--tb-primary-weak);
+    color: var(--tb-text);
+    font-size: var(--tb-fs-md);
+    line-height: 1.6;
+    /* 贴长链接时不要把卡片撑破 */
+    overflow-wrap: anywhere;
+}
+.tb-announce-icon {
+    flex: none;
+    display: inline-flex;
+    margin-top: 2px;
+    color: var(--tb-primary);
+}
+.tb-announce-body {
+    min-width: 0;
+}
+.tb-announce-body a {
+    color: var(--tb-primary);
+    text-decoration: underline;
+}
+
+/* 移动端底部操作栏：固定底栏承载语言切换与深色模式，桌面端隐藏 */
+  #tb-mobile-utils {
+      display: none;
+  }
+  @media (max-width: 640px) {
+      /* 顶栏不再容纳语言/深色按钮，恢复原有导航空间 */
+      .tb-nav-utils {
+          display: none !important;
+      }
+      /* 手机端隐藏登录用户名（左边仅保留"探索"），保证 logo 居中、
+         两侧各不超过 2 个短按钮，避免用户名宽度挤压布局 */
+      .tb-nav-username {
+          display: none !important;
+      }
+      /* 固定底部操作栏 */
+      #tb-mobile-utils {
+          display: flex;
+          position: fixed;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          z-index: 1000;
+          justify-content: center;
+          align-items: center;
+          gap: 10px;
+          padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+          background: rgba(255, 255, 255, 0.92);
+          -webkit-backdrop-filter: blur(8px);
+          backdrop-filter: blur(8px);
+          box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.08);
+      }
+      #tb-mobile-utils .uk-select {
+          width: 110px;
+      }
+      html[data-theme="dark"] #tb-mobile-utils {
+          background: rgba(36, 40, 48, 0.92);
+          box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.4);
+      }
+      /* 给页面底部预留空间，避免页脚内容被固定底栏遮挡 */
+      body {
+          /* 必须加上 safe-area-inset-bottom：底栏自身的 padding 已经包含了它，
+             而 body 只预留了固定的 56px。带 Home Indicator 的 iPhone 上 inset 约 34px，
+             底栏实际高度约 88px —— 最后约 32px 内容（页脚备案、存活计时）会被压在栏下，
+             滚到底也看不到。 */
+          padding-bottom: calc(56px + env(safe-area-inset-bottom));
+      }
+  }
+
+/* 页面级新增的 tab、纸条、按钮等动效未必会进上面那张白名单；
+   系统开了“减少动态”时统一收敛到终态，避免只成功页安静、其余照常动画。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+  }
+}
