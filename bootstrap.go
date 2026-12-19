@@ -51,7 +51,7 @@ a{color:#0e6fd0}
 </div>
 <div id="version-notice" class="notice" hidden>
 <span id="version-text"></span>
-<a id="version-link" href="#" target="_blank" hidden>前往下载</a>
+<a id="version-link" href="#" hidden>立即下载更新</a>
 </div>
 <p class="links"><a href="/profiles">切换站点 / 管理站点</a> · <a href="/import">添加站点</a></p>
 <script>
@@ -91,7 +91,21 @@ a{color:#0e6fd0}
       text.textContent = d.unsupported
         ? ('当前客户端版本 ' + d.current + ' 已不再受支持，请升级到 ' + (d.latest || d.min) + '。')
         : ('发现新版本 ' + d.latest + '（当前 ' + d.current + '）。');
-      if (d.download_url) { link.href = d.download_url; link.hidden = false; }
+      if (d.download_url) {
+        link.hidden = false;
+        link.href = '#';
+        link.onclick = function (e) {
+          e.preventDefault();
+          fetch('/api/update/start', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({version: d.latest, download_url: d.download_url, checksum_url: d.checksum_url || ''})
+          }).then(function (r) { return r.json(); }).then(function (res) {
+            if (res && res.ok) { window.location.href = '/update'; return; }
+            alert((res && res.error) || '开始下载失败');
+          }).catch(function () { alert('开始下载失败，请重试'); });
+        };
+      }
     })
     .catch(function () {});
 })();
@@ -157,7 +171,7 @@ a{color:#0e6fd0}
 </div>
 <div id="version-notice" class="notice" hidden>
 <span id="version-text"></span>
-<a id="version-link" href="#" target="_blank" hidden>前往下载</a>
+<a id="version-link" href="#" hidden>立即下载更新</a>
 </div>
 </main>
 <script>
@@ -226,7 +240,21 @@ a{color:#0e6fd0}
       text.textContent = d.unsupported
         ? ('当前客户端版本 ' + d.current + ' 已不再受支持，请升级到 ' + (d.latest || d.min) + '。')
         : ('发现新版本 ' + d.latest + '（当前 ' + d.current + '）。');
-      if (d.download_url) { link.href = d.download_url; link.hidden = false; }
+      if (d.download_url) {
+        link.hidden = false;
+        link.href = '#';
+        link.onclick = function (e) {
+          e.preventDefault();
+          fetch('/api/update/start', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({version: d.latest, download_url: d.download_url, checksum_url: d.checksum_url || ''})
+          }).then(function (r) { return r.json(); }).then(function (res) {
+            if (res && res.ok) { window.location.href = '/update'; return; }
+            alert((res && res.error) || '开始下载失败');
+          }).catch(function () { alert('开始下载失败，请重试'); });
+        };
+      }
     }).catch(function () {});
   }
   document.getElementById('scan-start').addEventListener('click', function () {
@@ -284,6 +312,7 @@ a{color:#0e6fd0}
   scanRestart.addEventListener('click', function () {
     document.getElementById('scan-start').click();
   });
+  checkVersion(document.getElementById('scan-server').value.trim());
 })();
 </script>
 </body></html>`))
@@ -531,6 +560,7 @@ func startLocalServerWithManager(manager *profileManager) (string, func(), error
 	}
 
 	mux := http.NewServeMux()
+	registerUpdateRoutes(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -796,16 +826,15 @@ func startLocalServerWithManager(manager *profileManager) (string, func(), error
 				server = key.Server
 			}
 		}
-		if server == "" {
-			writeImportError(w, http.StatusBadRequest, "缺少站点地址")
-			return
+		if server != "" {
+			validated, err := validateServerURL(server)
+			if err != nil {
+				writeImportError(w, http.StatusBadRequest, "站点地址无效")
+				return
+			}
+			server = validated
 		}
-		server, err := validateServerURL(server)
-		if err != nil {
-			writeImportError(w, http.StatusBadRequest, "站点地址无效")
-			return
-		}
-		info, err := fetchServerVersion(r.Context(), server)
+		st, err := fetchVersionStatus(r.Context(), server)
 		if err != nil {
 			writeImportError(w, http.StatusBadGateway, "无法检查更新")
 			return
@@ -813,7 +842,7 @@ func startLocalServerWithManager(manager *profileManager) (string, func(), error
 		writeJSON(w, http.StatusOK, struct {
 			OK bool `json:"ok"`
 			*clientVersionStatus
-		}{true, buildVersionStatus(info)})
+		}{true, st})
 	})
 
 	srv := &http.Server{

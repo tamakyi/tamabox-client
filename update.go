@@ -90,15 +90,11 @@ func updateNoticeVersion(st *clientVersionStatus) string {
 }
 
 func fetchActiveVersionStatus(ctx context.Context, manager *profileManager) (*clientVersionStatus, error) {
-	key, _ := manager.Active()
-	if key == nil || strings.TrimSpace(key.Server) == "" {
-		return nil, errNoActiveSite
+	server := ""
+	if key, _ := manager.Active(); key != nil {
+		server = strings.TrimSpace(key.Server)
 	}
-	info, err := fetchServerVersion(ctx, key.Server)
-	if err != nil {
-		return nil, errors.New("无法连接站点，请检查网络或稍后重试")
-	}
-	return buildVersionStatus(info), nil
+	return fetchVersionStatus(ctx, server)
 }
 
 func formatUpdateNotice(st *clientVersionStatus) (title, message, target string) {
@@ -118,7 +114,7 @@ func formatUpdateNotice(st *clientVersionStatus) (title, message, target string)
 		message = fmt.Sprintf("发现新版本 %s（当前 %s）。", st.Latest, st.Current)
 	}
 	if target != "" {
-		message += "点击此通知前往下载。"
+		message += "点击此通知立即下载更新。"
 	} else if st.Unsupported {
 		message += "请联系站点管理员获取新版本。"
 	}
@@ -142,16 +138,20 @@ func startStartupUpdateCheck(manager *profileManager, keyPath string) {
 		if kind == "" {
 			return
 		}
-		key, _ := manager.Active()
-		if key == nil {
-			return
+		stateServer := "github"
+		if key, _ := manager.Active(); key != nil && strings.TrimSpace(key.Server) != "" {
+			stateServer = key.Server
 		}
-		state := updateNoticeState{Server: key.Server, Version: updateNoticeVersion(st), Kind: kind}
+		state := updateNoticeState{Server: stateServer, Version: updateNoticeVersion(st), Kind: kind}
 		path := updateStatePath(keyPath)
 		if readUpdateState(path) == state {
 			return
 		}
 		title, message, target := formatUpdateNotice(st)
+		if target != "" && desktopUpdates.Available() &&
+			desktopUpdates.Prepare(updateSpec{Version: st.Latest, DownloadURL: st.DownloadURL, ChecksumURL: st.ChecksumURL}) {
+			target = desktopUpdates.PageURL()
+		}
 		if !notifyDesktopWithClick(title, message, target) {
 			return
 		}
@@ -198,10 +198,10 @@ func (u *updateChecker) showManualResult(st *clientVersionStatus) {
 		} else if st.Min != "" {
 			text += fmt.Sprintf("\n站点要求至少 %s。", st.Min)
 		}
-		u.offerDownload(text, st.DownloadURL)
+		u.offerUpdate(text, st)
 	case "update":
 		text := fmt.Sprintf("发现新版本 %s，当前版本 %s。", st.Latest, st.Current)
-		u.offerDownload(text, st.DownloadURL)
+		u.offerUpdate(text, st)
 	default:
 		latest := st.Latest
 		if latest == "" {
@@ -211,11 +211,19 @@ func (u *updateChecker) showManualResult(st *clientVersionStatus) {
 	}
 }
 
-func (u *updateChecker) offerDownload(text, rawURL string) {
-	target := safeDownloadURL(rawURL)
+func (u *updateChecker) offerUpdate(text string, st *clientVersionStatus) {
+	target := safeDownloadURL(st.DownloadURL)
 	if target == "" {
 		showMessageBox(appTitle, text+"\n\n请联系站点管理员获取新版本。")
 		return
+	}
+	if desktopUpdates.Available() {
+		if !confirmMessageBox(appTitle, text+"\n\n是否立即下载并自动更新？") {
+			return
+		}
+		if desktopUpdates.OpenPage(st) {
+			return
+		}
 	}
 	if !confirmMessageBox(appTitle, text+"\n\n是否打开下载页面？") {
 		return

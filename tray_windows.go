@@ -395,6 +395,12 @@ func (t *trayController) handleBalloonClick() {
 	if target == "" {
 		return
 	}
+	if t.localBase != "" && strings.HasPrefix(target, t.localBase) {
+		if t.navigate != nil {
+			t.navigate(target)
+		}
+		return
+	}
 	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
 		_ = openExternalURL(target)
 		return

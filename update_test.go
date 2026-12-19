@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -43,7 +42,7 @@ func TestFormatUpdateNotice(t *testing.T) {
 	}
 	title, msg, target := formatUpdateNotice(st)
 	if title != "狼的提问箱：发现新版本" || !strings.Contains(msg, "1.2.0") || !strings.Contains(msg, "1.0.0") ||
-		!strings.Contains(msg, "点击此通知前往下载") || target != "https://box.example.com/dl" {
+		!strings.Contains(msg, "点击此通知立即下载更新") || target != "https://box.example.com/dl" {
 		t.Fatalf("available notice = %q, %q, %q", title, msg, target)
 	}
 
@@ -88,6 +87,14 @@ func TestFetchActiveVersionStatus(t *testing.T) {
 	clientVersion = "1.0.0"
 	t.Cleanup(func() { clientVersion = old })
 
+	ghFailed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer ghFailed.Close()
+	oldReleaseURL := githubLatestReleaseURL
+	githubLatestReleaseURL = ghFailed.URL
+	t.Cleanup(func() { githubLatestReleaseURL = oldReleaseURL })
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/client/version", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{
@@ -101,8 +108,8 @@ func TestFetchActiveVersionStatus(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "client.key")
 	manager := newProfileManager(path)
-	if _, err := fetchActiveVersionStatus(context.Background(), manager); !errors.Is(err, errNoActiveSite) {
-		t.Fatalf("no active site err = %v", err)
+	if _, err := fetchActiveVersionStatus(context.Background(), manager); err == nil {
+		t.Fatal("GitHub 不可达且无站点时应返回错误")
 	}
 	if err := manager.AddProfile(&keyFile{Version: clientKeyVersion, Server: srv.URL, Token: "tok"}); err != nil {
 		t.Fatalf("AddProfile: %v", err)

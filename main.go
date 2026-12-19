@@ -160,6 +160,7 @@ type trayHandle interface {
 }
 
 func runGUI(debug bool, keyPath string) {
+	cleanupUpdateCache()
 	_ = prepareBaselineAssets()
 	if base, err := assetCacheBaseDir(); err == nil {
 		loadCachedAssetBundles(base)
@@ -192,7 +193,18 @@ func runGUI(debug bool, keyPath string) {
 
 	// 托盘与系统通知：关闭/最小化改为隐藏到托盘，托盘菜单可随时进入站点管理与添加站点页。
 	checker := newUpdateChecker(manager)
-	if hwnd := uintptr(w.Window()); hwnd != 0 {
+	hwnd := uintptr(w.Window())
+	desktopUpdates.SetUI(localURL, func(page string) {
+		w.Dispatch(func() {
+			if hwnd != 0 {
+				showWindowForeground(hwnd)
+			}
+			w.Navigate(page)
+		})
+	}, func() {
+		w.Terminate()
+	})
+	if hwnd != 0 {
 		if tray, err := StartDesktopTray(hwnd, localURL, func(target string) {
 			w.Navigate(target)
 		}, func() {
@@ -222,6 +234,9 @@ func shouldReleaseSingleInstance(release func(), already bool, err error) bool {
 }
 
 func main() {
+	if maybeApplyUpdate(os.Args[1:]) {
+		return
+	}
 	keyPath := flag.String("key", defaultKeyPath(), "客户端密钥文件路径（默认自动使用已导入的密钥）")
 	debug := flag.Bool("debug", false, "开启 WebView 调试模式")
 	showVersion := flag.Bool("version", false, "打印客户端版本号后退出")

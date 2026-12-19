@@ -87,6 +87,8 @@ func TestRenderImportHTMLDefaultsAndWrapping(t *testing.T) {
 		`#scan-box p{overflow-wrap:anywhere;word-break:break-all}`,
 		`#scan-url{word-break:break-all}`,
 		`请使用已登录过提问箱的手机浏览器扫描二维码`,
+		`立即下载更新`,
+		`/api/update/start`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("导入页缺少 %q", want)

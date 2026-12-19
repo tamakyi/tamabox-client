@@ -104,6 +104,7 @@ type serverVersionInfo struct {
 	LatestVersion  string `json:"latest_version"`
 	MinVersion     string `json:"min_version"`
 	DownloadURL    string `json:"download_url"`
+	ChecksumURL    string `json:"checksum_url,omitempty"`
 	StaticVersion  string `json:"static_version"`
 	StaticDigest   string `json:"static_digest"`
 	StaticManifest string `json:"static_manifest"`
@@ -116,6 +117,116 @@ type clientVersionStatus struct {
 	UpdateAvailable bool   `json:"update_available"`
 	Unsupported     bool   `json:"unsupported"`
 	DownloadURL     string `json:"download_url"`
+	ChecksumURL     string `json:"checksum_url,omitempty"`
+}
+
+const (
+	githubClientRepo              = "tamakyi/tamabox-client"
+	githubClientAssetName         = "tamabox-client-latest.exe"
+	githubClientChecksumAssetName = "tamabox-client-latest.exe.sha256"
+)
+
+// githubLatestReleaseURL 可被单测替换，避免测试访问真实 GitHub。
+var githubLatestReleaseURL = "https://api.github.com/repos/" + githubClientRepo + "/releases/latest"
+
+func githubAssetURL(tag, asset string) string {
+	if tag == "" {
+		return "https://github.com/" + githubClientRepo + "/releases/latest/download/" + asset
+	}
+	return "https://github.com/" + githubClientRepo + "/releases/download/" + url.PathEscape(tag) + "/" + asset
+}
+
+// fetchGitHubLatestVersion 直接读取 GitHub 最新 Release，作为客户端版本检查的首选来源。
+// 只接受有效版本标签与 HTTPS 资产地址；下载/校验资产缺失时回退到固定命名资产地址。
+func fetchGitHubLatestVersion(ctx context.Context) (*serverVersionInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubLatestReleaseURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	setClientHeaders(req)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	resp, err := clientHTTP().Do(req)
+	if err != nil {
+		return nil, errors.New("GitHub 不可达")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub 返回 HTTP %d", resp.StatusCode)
+	}
+	var rel struct {
+		TagName string `json:"tag_name"`
+		Assets  []struct {
+			Name               string `json:"name"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+		} `json:"assets"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(&rel); err != nil {
+		return nil, errors.New("GitHub Release 数据无效")
+	}
+	tag := strings.TrimSpace(rel.TagName)
+	version := strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V")
+	if tag == "" || version == "" || version[0] < '0' || version[0] > '9' {
+		return nil, errors.New("GitHub Release 版本号无效")
+	}
+	out := &serverVersionInfo{
+		LatestVersion: version,
+		DownloadURL:   githubAssetURL(tag, githubClientAssetName),
+		ChecksumURL:   githubAssetURL(tag, githubClientChecksumAssetName),
+	}
+	for _, a := range rel.Assets {
+		u := safeDownloadURL(a.BrowserDownloadURL)
+		if u == "" {
+			continue
+		}
+		switch a.Name {
+		case githubClientAssetName:
+			out.DownloadURL = u
+		case githubClientChecksumAssetName:
+			out.ChecksumURL = u
+		}
+	}
+	return out, nil
+}
+
+// fetchVersionStatus 检查更新：GitHub Release 优先，站点接口作为兜底并补充最低版本策略。
+// 两者都不可用时返回错误；只要任一可用就合并可用信息。
+func fetchVersionStatus(ctx context.Context, server string) (*clientVersionStatus, error) {
+	gh, ghErr := fetchGitHubLatestVersion(ctx)
+	var srv *serverVersionInfo
+	var srvErr error
+	if server != "" {
+		srv, srvErr = fetchServerVersion(ctx, server)
+	}
+	if gh == nil && srv == nil {
+		if server == "" {
+			return nil, errors.New("GitHub 不可达")
+		}
+		if ghErr != nil && srvErr != nil {
+			return nil, fmt.Errorf("GitHub 与站点均无法访问")
+		}
+		if ghErr != nil {
+			return nil, ghErr
+		}
+		return nil, srvErr
+	}
+	merged := &serverVersionInfo{}
+	if gh != nil {
+		*merged = *gh
+	}
+	if srv != nil {
+		if merged.LatestVersion == "" || (srv.LatestVersion != "" && compareVersions(srv.LatestVersion, merged.LatestVersion) > 0) {
+			merged.LatestVersion = srv.LatestVersion
+		}
+		merged.MinVersion = srv.MinVersion
+		if merged.DownloadURL == "" {
+			merged.DownloadURL = srv.DownloadURL
+		}
+		if merged.ChecksumURL == "" {
+			merged.ChecksumURL = srv.ChecksumURL
+		}
+	}
+	return buildVersionStatus(merged), nil
 }
 
 func fetchServerVersion(ctx context.Context, server string) (*serverVersionInfo, error) {
@@ -195,6 +306,7 @@ func buildVersionStatus(info *serverVersionInfo) *clientVersionStatus {
 		Latest:      info.LatestVersion,
 		Min:         info.MinVersion,
 		DownloadURL: info.DownloadURL,
+		ChecksumURL: info.ChecksumURL,
 	}
 	if info.LatestVersion != "" && compareVersions(clientVersion, info.LatestVersion) < 0 {
 		st.UpdateAvailable = true
