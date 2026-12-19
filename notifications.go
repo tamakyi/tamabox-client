@@ -67,6 +67,11 @@ type notificationPoller struct {
 	// cancelStream 取消当前 SSE 连接的 context（Stop 或 profile 切换时触发）。
 	cancelStream   context.CancelFunc
 	reconnectDelay time.Duration
+
+	// 下列间隔默认取本文件顶部常量；测试可注入更短值以缩短生命周期用例耗时。
+	pollInterval  time.Duration
+	reconnectBase time.Duration
+	reconnectMax  time.Duration
 }
 
 func startNotificationPoller(manager *profileManager) *notificationPoller {
@@ -121,6 +126,15 @@ func (p *notificationPoller) waitOrStop(d time.Duration) bool {
 // run 主循环：优先建立 SSE 长连接；不可用时进入降级轮询，并在轮询期间按退避重试 SSE。
 func (p *notificationPoller) run() {
 	defer close(p.doneCh)
+	if p.pollInterval == 0 {
+		p.pollInterval = notificationPollInterval
+	}
+	if p.reconnectBase == 0 {
+		p.reconnectBase = sseReconnectBase
+	}
+	if p.reconnectMax == 0 {
+		p.reconnectMax = sseReconnectMax
+	}
 	for {
 		if p.isStopped() {
 			return
@@ -136,18 +150,26 @@ func (p *notificationPoller) run() {
 		p.mu.Lock()
 		p.cancelStream = cancel
 		p.mu.Unlock()
+		// Close 了 stopCh 之后才赋值 cancelStream 的竞态窗口：Stop 读到的 cancel 为 nil，
+		// 这里主动取消，避免 runSSESession 的请求永久挂起而拖死 Stop。
+		if p.isStopped() {
+			cancel()
+		}
 
 		// 独立 watcher：用户切换站点时取消当前连接，回到主循环重连到新站点。
 		go p.watchProfile(ctx, cancel, profileKey)
 
 		err := p.runSSESession(ctx, key, profileKey)
 
+		// 必须先记录取消状态再调用 cancel()：否则 ctx.Err() 恒为 Canceled，
+		// 下面的密钥失效与降级轮询分支永远不可达。
+		wasCanceled := ctx.Err() != nil
 		cancel()
 		p.mu.Lock()
 		p.cancelStream = nil
 		p.mu.Unlock()
 
-		if ctx.Err() != nil {
+		if wasCanceled {
 			// 被 Stop 或 profile 切换取消。
 			if p.isStopped() {
 				return
@@ -163,7 +185,7 @@ func (p *notificationPoller) run() {
 
 		// SSE 不可用或断线：进入降级轮询，轮询期间按退避周期重试 SSE。
 		if p.reconnectDelay == 0 {
-			p.reconnectDelay = sseReconnectBase
+			p.reconnectDelay = p.reconnectBase
 		}
 		if !p.runPollFallback(profileKey) {
 			return
@@ -230,7 +252,7 @@ func (p *notificationPoller) runSSESession(ctx context.Context, key *keyFile, pr
 // 返回 false 表示 Stop。
 func (p *notificationPoller) runPollFallback(profileKey string) bool {
 	nextRetry := time.Now().Add(p.reconnectDelay)
-	ticker := time.NewTicker(notificationPollInterval)
+	ticker := time.NewTicker(p.pollInterval)
 	defer ticker.Stop()
 	for {
 		cur, _ := p.manager.Active()
@@ -239,10 +261,10 @@ func (p *notificationPoller) runPollFallback(profileKey string) bool {
 			return true
 		}
 		if !time.Now().Before(nextRetry) {
-			if p.reconnectDelay < sseReconnectMax {
+			if p.reconnectDelay < p.reconnectMax {
 				p.reconnectDelay *= 2
-				if p.reconnectDelay > sseReconnectMax {
-					p.reconnectDelay = sseReconnectMax
+				if p.reconnectDelay > p.reconnectMax {
+					p.reconnectDelay = p.reconnectMax
 				}
 			}
 			return true

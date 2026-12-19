@@ -4,11 +4,15 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestPollClientNotifications(t *testing.T) {
@@ -274,5 +278,247 @@ func TestNotifyAndAdvanceUsesServerLink(t *testing.T) {
 	st, _ := p.getState("p1")
 	if !st.initialized || st.lastID != 7 {
 		t.Fatalf("基线应推进到 7，实际 %+v", st)
+	}
+}
+
+func testPoller(t *testing.T, serverURL, token string) *notificationPoller {
+	t.Helper()
+	mgr := newProfileManager(filepath.Join(t.TempDir(), "client.key"))
+	if err := mgr.AddProfile(&keyFile{Version: 1, Server: serverURL, Token: token, ID: "p-test"}); err != nil {
+		t.Fatalf("AddProfile: %v", err)
+	}
+	p := &notificationPoller{
+		manager:       mgr,
+		stopCh:        make(chan struct{}),
+		doneCh:        make(chan struct{}),
+		states:        make(map[string]notificationState),
+		pollInterval:  15 * time.Millisecond,
+		reconnectBase: 40 * time.Millisecond,
+		reconnectMax:  120 * time.Millisecond,
+	}
+	go p.run()
+	return p
+}
+
+func stopPoller(t *testing.T, p *notificationPoller) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		p.Stop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Stop 超时：主循环可能卡在热循环或长连接未取消")
+	}
+}
+
+func waitPollerState(t *testing.T, p *notificationPoller, key string, cond func(notificationState) bool, timeout time.Duration) notificationState {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var st notificationState
+	for time.Now().Before(deadline) {
+		st, _ = p.getState(key)
+		if cond(st) {
+			return st
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("等待轮询状态超时，当前 %+v", st)
+	return st
+}
+
+func notificationPollHandler(token string, latest *uint64, pollReqs *int64) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		_ = r.ParseForm()
+		if r.PostFormValue("token") != token {
+			http.Error(w, "invalid", http.StatusUnauthorized)
+			return
+		}
+		if pollReqs != nil {
+			atomic.AddInt64(pollReqs, 1)
+		}
+		cur := atomic.LoadUint64(latest)
+		w.Header().Set("Content-Type", "application/json")
+		after := r.PostFormValue("after")
+		if after == "" {
+			fmt.Fprintf(w, `{"latest_id":%d,"count":0}`, cur)
+			return
+		}
+		base, _ := strconv.ParseUint(after, 10, 64)
+		if cur > base {
+			fmt.Fprintf(w, `{"latest_id":%d,"count":1,"latest":{"id":%d,"content":"new question","is_private":false,"link":"/_/tester/%d"}}`, cur, cur, cur)
+			return
+		}
+		fmt.Fprintf(w, `{"latest_id":%d,"count":0}`, cur)
+	}
+}
+
+func TestPollerFallsBackAndDoesNotHotLoopWhenSSEUnavailable(t *testing.T) {
+	var streamReqs, pollReqs int64
+	var latest uint64 = 5
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/client/notifications/stream", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&streamReqs, 1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	mux.HandleFunc("/api/v1/client/notifications", notificationPollHandler("tbk_ok", &latest, &pollReqs))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	p := testPoller(t, srv.URL, "tbk_ok")
+	defer stopPoller(t, p)
+
+	st := waitPollerState(t, p, "p-test", func(s notificationState) bool { return s.initialized }, time.Second)
+	if st.lastID != 5 {
+		t.Fatalf("降级轮询基线应为 5，实际 %+v", st)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if got := atomic.LoadInt64(&streamReqs); got == 0 || got > 50 {
+		t.Fatalf("SSE 503 时请求数异常（0=未重试，>50=热循环）: %d 次/200ms", got)
+	}
+	if atomic.LoadInt64(&pollReqs) == 0 {
+		t.Fatal("SSE 不可用时应进入降级轮询")
+	}
+
+	atomic.StoreUint64(&latest, 6)
+	waitPollerState(t, p, "p-test", func(s notificationState) bool { return s.initialized && s.lastID == 6 }, time.Second)
+	stopPoller(t, p)
+}
+
+func TestPollerResetsInvalidKeyWithoutHotLoop(t *testing.T) {
+	var streamReqs, pollReqs int64
+	var latest uint64 = 5
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/client/notifications/stream", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&streamReqs, 1)
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	mux.HandleFunc("/api/v1/client/notifications", notificationPollHandler("tbk_ok", &latest, &pollReqs))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	p := testPoller(t, srv.URL, "tbk_invalid")
+	defer stopPoller(t, p)
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if k, _ := p.manager.Active(); k == nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if k, _ := p.manager.Active(); k != nil {
+		t.Fatalf("401 后应重置本地密钥，仍存在 active=%+v", k)
+	}
+	p.mu.Lock()
+	_, tracked := p.states["p-test"]
+	p.mu.Unlock()
+	if tracked {
+		t.Fatal("401 后应清除该 profile 的轮询基线")
+	}
+
+	time.Sleep(150 * time.Millisecond)
+	if got := atomic.LoadInt64(&streamReqs); got > 2 {
+		t.Fatalf("401 后仍热循环请求 SSE: %d 次", got)
+	}
+	if got := atomic.LoadInt64(&pollReqs); got > 1 {
+		t.Fatalf("401 后不应继续轮询: %d 次", got)
+	}
+	stopPoller(t, p)
+}
+
+func TestPollerReconnectsSSEAfterDisconnect(t *testing.T) {
+	var streamReqs int64
+	var latest uint64 = 5
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/client/notifications/stream", func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt64(&streamReqs, 1)
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		<-r.Context().Done()
+	})
+	mux.HandleFunc("/api/v1/client/notifications", notificationPollHandler("tbk_ok", &latest, nil))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	p := testPoller(t, srv.URL, "tbk_ok")
+	defer stopPoller(t, p)
+	waitPollerState(t, p, "p-test", func(s notificationState) bool { return s.initialized }, time.Second)
+
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if atomic.LoadInt64(&streamReqs) >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := atomic.LoadInt64(&streamReqs); got < 2 {
+		t.Fatalf("SSE 不可用后应按退避重试，实际仅 %d 次请求", got)
+	}
+	stopPoller(t, p)
+}
+
+func TestPollerStopClosesActiveSSE(t *testing.T) {
+	opened := make(chan struct{}, 1)
+	var latest uint64 = 5
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/client/notifications/stream", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		select {
+		case opened <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	})
+	mux.HandleFunc("/api/v1/client/notifications", notificationPollHandler("tbk_ok", &latest, nil))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	p := testPoller(t, srv.URL, "tbk_ok")
+	defer stopPoller(t, p)
+	select {
+	case <-opened:
+	case <-time.After(time.Second):
+		t.Fatal("SSE 未建立")
+	}
+	waitPollerState(t, p, "p-test", func(s notificationState) bool { return s.initialized }, time.Second)
+
+	start := time.Now()
+	stopPoller(t, p)
+	if elapsed := time.Since(start); elapsed > 700*time.Millisecond {
+		t.Fatalf("Stop 应快速取消长连接，实际耗时 %v", elapsed)
+	}
+}
+
+func TestPollerStopRightAfterStart(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/client/notifications/stream", func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	})
+	var latest uint64 = 5
+	mux.HandleFunc("/api/v1/client/notifications", notificationPollHandler("tbk_ok", &latest, nil))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	for i := 0; i < 10; i++ {
+		p := testPoller(t, srv.URL, "tbk_ok")
+		stopPoller(t, p)
 	}
 }
