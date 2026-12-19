@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,12 +15,29 @@ import (
 	"time"
 )
 
-// notificationPollInterval 客户端轮询新提问的间隔；服务端单端点限流 60 次/分钟。
-const notificationPollInterval = 10 * time.Second
+const (
+	// notificationPollInterval 降级轮询间隔；服务端按设备密钥限流 60 次/分钟。
+	notificationPollInterval = 10 * time.Second
+	// sseReconnectBase/Max SSE 断线后重试的退避区间。
+	sseReconnectBase = 2 * time.Second
+	sseReconnectMax  = 60 * time.Second
+	// profileWatchInterval 检测用户切换站点的间隔；不依赖服务端心跳即可重连。
+	profileWatchInterval = 5 * time.Second
+)
 
 // errClientKeyInvalid 表示服务端明确判定当前设备密钥失效（401）。
 // 与普通网络错误区分：只有它能触发本地密钥重置，避免一次网络抖动误删用户密钥。
 var errClientKeyInvalid = errors.New("客户端密钥已失效或已撤销")
+
+// sseHTTP 是 SSE 长连接专用 client：不能设 Client.Timeout，否则长连接被整体超时切断。
+// 仅用 ResponseHeaderTimeout 限制握手阶段，读取阶段由 context 取消控制。
+var sseHTTP = &http.Client{
+	Transport: func() *http.Transport {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.ResponseHeaderTimeout = 15 * time.Second
+		return t
+	}(),
+}
 
 type clientNotificationItem struct {
 	ID        uint   `json:"id"`
@@ -45,6 +63,10 @@ type notificationPoller struct {
 	doneCh  chan struct{}
 	mu      sync.Mutex
 	states  map[string]notificationState
+
+	// cancelStream 取消当前 SSE 连接的 context（Stop 或 profile 切换时触发）。
+	cancelStream   context.CancelFunc
+	reconnectDelay time.Duration
 }
 
 func startNotificationPoller(manager *profileManager) *notificationPoller {
@@ -65,36 +87,183 @@ func (p *notificationPoller) Stop() {
 	default:
 		close(p.stopCh)
 	}
+	p.mu.Lock()
+	cancel := p.cancelStream
+	p.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	sseHTTP.CloseIdleConnections()
 	<-p.doneCh
 }
 
+func (p *notificationPoller) isStopped() bool {
+	select {
+	case <-p.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
+// waitOrStop 等待 d，被 Stop 打断时返回 false。
+func (p *notificationPoller) waitOrStop(d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-p.stopCh:
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// run 主循环：优先建立 SSE 长连接；不可用时进入降级轮询，并在轮询期间按退避重试 SSE。
 func (p *notificationPoller) run() {
 	defer close(p.doneCh)
-	p.pollOnce()
-	ticker := time.NewTicker(notificationPollInterval)
-	defer ticker.Stop()
 	for {
-		select {
-		case <-p.stopCh:
+		if p.isStopped() {
 			return
-		case <-ticker.C:
-			p.pollOnce()
+		}
+		key, _ := p.manager.Active()
+		if key == nil {
+			p.waitOrStop(2 * time.Second)
+			continue
+		}
+		profileKey := notificationProfileKey(key)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		p.mu.Lock()
+		p.cancelStream = cancel
+		p.mu.Unlock()
+
+		// 独立 watcher：用户切换站点时取消当前连接，回到主循环重连到新站点。
+		go p.watchProfile(ctx, cancel, profileKey)
+
+		err := p.runSSESession(ctx, key, profileKey)
+
+		cancel()
+		p.mu.Lock()
+		p.cancelStream = nil
+		p.mu.Unlock()
+
+		if ctx.Err() != nil {
+			// 被 Stop 或 profile 切换取消。
+			if p.isStopped() {
+				return
+			}
+			p.reconnectDelay = 0
+			continue
+		}
+		if errors.Is(err, errClientKeyInvalid) {
+			p.handleInvalidKey(profileKey)
+			p.reconnectDelay = 0
+			continue
+		}
+
+		// SSE 不可用或断线：进入降级轮询，轮询期间按退避周期重试 SSE。
+		if p.reconnectDelay == 0 {
+			p.reconnectDelay = sseReconnectBase
+		}
+		if !p.runPollFallback(profileKey) {
+			return
 		}
 	}
 }
 
+func (p *notificationPoller) watchProfile(ctx context.Context, cancel context.CancelFunc, profileKey string) {
+	t := time.NewTicker(profileWatchInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			cur, _ := p.manager.Active()
+			if cur == nil || notificationProfileKey(cur) != profileKey {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+// runSSESession 维持单个 profile 的 SSE 会话，直到连接结束、出错或被取消。
+func (p *notificationPoller) runSSESession(ctx context.Context, key *keyFile, profileKey string) error {
+	st, known := p.getState(profileKey)
+	var lastID uint
+	if known && st.initialized {
+		lastID = st.lastID
+	}
+	resp, err := openNotificationStream(ctx, key.Server, key.Token, lastID)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	// SSE 首连接服务端不推历史，先跑一次基线轮询，避免启动即弹一堆旧通知。
+	if !known || !st.initialized {
+		p.baseline(key, profileKey)
+	}
+
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 4096), 1<<20)
+	return iterSSEFrames(scanner, func(frame sseFrame) {
+		if ctx.Err() != nil || p.isStopped() {
+			return
+		}
+		var summary clientNotificationSummary
+		if json.Unmarshal([]byte(frame.data), &summary) != nil {
+			return
+		}
+		cur, _ := p.getState(profileKey)
+		if summary.Count > 0 && summary.Latest != nil && summary.Latest.ID > cur.lastID {
+			p.notifyAndAdvance(key, profileKey, &summary, cur)
+		} else if summary.LatestID < cur.lastID {
+			// 站点数据重建导致 ID 回退，同步基线。
+			p.setState(profileKey, notificationState{initialized: true, lastID: summary.LatestID})
+		}
+	})
+}
+
+// runPollFallback 降级轮询：按 interval 拉摘要，并在 reconnectDelay 到期时返回 true 触发 SSE 重试。
+// 返回 false 表示 Stop。
+func (p *notificationPoller) runPollFallback(profileKey string) bool {
+	nextRetry := time.Now().Add(p.reconnectDelay)
+	ticker := time.NewTicker(notificationPollInterval)
+	defer ticker.Stop()
+	for {
+		cur, _ := p.manager.Active()
+		if cur == nil || notificationProfileKey(cur) != profileKey {
+			p.reconnectDelay = 0
+			return true
+		}
+		if !time.Now().Before(nextRetry) {
+			if p.reconnectDelay < sseReconnectMax {
+				p.reconnectDelay *= 2
+				if p.reconnectDelay > sseReconnectMax {
+					p.reconnectDelay = sseReconnectMax
+				}
+			}
+			return true
+		}
+		p.pollOnce()
+		select {
+		case <-p.stopCh:
+			return false
+		case <-ticker.C:
+		}
+	}
+}
+
+// pollOnce 走轮询端点拉一次摘要（降级路径，也是 SSE 基线建立路径）。
 func (p *notificationPoller) pollOnce() {
 	key, _ := p.manager.Active()
 	if key == nil {
 		return
 	}
-	profileKey := strings.TrimSpace(key.ID)
-	if profileKey == "" {
-		profileKey = key.Server + "|" + key.Token
-	}
-	p.mu.Lock()
-	st, known := p.states[profileKey]
-	p.mu.Unlock()
+	profileKey := notificationProfileKey(key)
+	st, known := p.getState(profileKey)
 
 	var after *uint
 	if known && st.initialized {
@@ -119,17 +288,7 @@ func (p *notificationPoller) pollOnce() {
 	}
 
 	if summary.Count > 0 && summary.Latest != nil && summary.Latest.ID > st.lastID {
-		title, body := formatQuestionNotification(summary)
-		target := ""
-		if summary.Latest.Link != "" {
-			target = strings.TrimRight(key.Server, "/") + summary.Latest.Link
-		}
-		notifyDesktopWithClick(title, body, target)
-		nextID := summary.LatestID
-		if summary.Latest.ID > nextID {
-			nextID = summary.Latest.ID
-		}
-		p.setState(profileKey, notificationState{initialized: true, lastID: nextID})
+		p.notifyAndAdvance(key, profileKey, summary, st)
 		return
 	}
 	if summary.Count > 0 && summary.Latest == nil {
@@ -142,6 +301,38 @@ func (p *notificationPoller) pollOnce() {
 	}
 }
 
+// baseline 强制跑一次不带 after 的基线请求。
+func (p *notificationPoller) baseline(key *keyFile, profileKey string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	summary, err := pollClientNotifications(ctx, key.Server, key.Token, nil)
+	if err == nil && summary != nil {
+		p.setState(profileKey, notificationState{initialized: true, lastID: summary.LatestID})
+	}
+}
+
+// notifyAndAdvance 弹桌面通知并把基线推进到最新 ID。轮询与 SSE 共用。
+func (p *notificationPoller) notifyAndAdvance(key *keyFile, profileKey string, summary *clientNotificationSummary, st notificationState) {
+	title, body := formatQuestionNotification(summary)
+	target := ""
+	if summary.Latest.Link != "" {
+		target = strings.TrimRight(key.Server, "/") + summary.Latest.Link
+	}
+	notifyDesktopWithClick(title, body, target)
+	nextID := summary.LatestID
+	if summary.Latest.ID > nextID {
+		nextID = summary.Latest.ID
+	}
+	p.setState(profileKey, notificationState{initialized: true, lastID: nextID})
+}
+
+func (p *notificationPoller) getState(key string) (notificationState, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st, ok := p.states[key]
+	return st, ok
+}
+
 func (p *notificationPoller) setState(key string, st notificationState) {
 	p.mu.Lock()
 	p.states[key] = st
@@ -150,7 +341,6 @@ func (p *notificationPoller) setState(key string, st notificationState) {
 
 // handleInvalidKey 处理服务端明确判定的密钥失效：清掉本地失效配置、通知用户，
 // 并移除该 profile 的轮询基线，使失效密钥不再被后续周期反复轮询。
-// 复用本地引导服务同一个 manager，保证内存状态与引导页一致。
 func (p *notificationPoller) handleInvalidKey(profileKey string) {
 	if err := p.manager.ResetActive(); err != nil {
 		return
@@ -163,6 +353,77 @@ func (p *notificationPoller) handleInvalidKey(profileKey string) {
 	} else {
 		notifyDesktop(appTitle, "当前站点登录已失效，已切换到其他站点。")
 	}
+}
+
+func notificationProfileKey(key *keyFile) string {
+	profileKey := strings.TrimSpace(key.ID)
+	if profileKey == "" {
+		profileKey = key.Server + "|" + key.Token
+	}
+	return profileKey
+}
+
+// openNotificationStream 建立 SSE 长连接。设备密钥只进 header，不进 URL。
+func openNotificationStream(ctx context.Context, server, token string, lastID uint) (*http.Response, error) {
+	server = strings.TrimRight(strings.TrimSpace(server), "/")
+	if server == "" || token == "" {
+		return nil, errors.New("缺少站点信息")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server+"/api/v1/client/notifications/stream", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "text/event-stream")
+	if lastID > 0 {
+		req.Header.Set("Last-Event-ID", strconv.FormatUint(uint64(lastID), 10))
+	}
+	setClientHeaders(req)
+	resp, err := sseHTTP.Do(req)
+	if err != nil {
+		return nil, errors.New("网络不可用或站点无法访问")
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		resp.Body.Close()
+		return nil, errClientKeyInvalid
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("SSE 不可用（HTTP %d）", resp.StatusCode)
+	}
+	return resp, nil
+}
+
+type sseFrame struct {
+	id   uint
+	data string
+}
+
+// iterSSEFrames 解析 SSE 帧：空行结束一帧，":" 开头是心跳注释。
+func iterSSEFrames(scanner *bufio.Scanner, emit func(sseFrame)) error {
+	var id uint
+	var dataLines []string
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			if len(dataLines) > 0 {
+				emit(sseFrame{id: id, data: strings.Join(dataLines, "\n")})
+			}
+			id = 0
+			dataLines = nil
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		if strings.HasPrefix(line, "id:") {
+			n, _ := strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(line, "id:")), 10, 64)
+			id = uint(n)
+		} else if strings.HasPrefix(line, "data:") {
+			dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+		}
+	}
+	return scanner.Err()
 }
 
 func pollClientNotifications(ctx context.Context, server, token string, after *uint) (*clientNotificationSummary, error) {
