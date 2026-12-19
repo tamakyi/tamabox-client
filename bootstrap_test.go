@@ -76,6 +76,24 @@ func TestRenderBootstrapHTML(t *testing.T) {
 	}
 }
 
+func TestRenderImportHTMLDefaultsAndWrapping(t *testing.T) {
+	page, err := renderImportHTML("", false)
+	if err != nil {
+		t.Fatalf("render import: %v", err)
+	}
+	for _, want := range []string{
+		`id="scan-server"`,
+		`value="https://box.shiroko.one"`,
+		`#scan-box p{overflow-wrap:anywhere;word-break:break-all}`,
+		`#scan-url{word-break:break-all}`,
+		`请使用已登录过提问箱的手机浏览器扫描二维码`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("导入页缺少 %q", want)
+		}
+	}
+}
+
 func TestLocalServerResetClearsStaleKey(t *testing.T) {
 	keyPath := filepath.Join(t.TempDir(), "TamaBox", "client.key")
 	key := &keyFile{Version: 1, Server: "https://box.example.com", Token: "tbk_old"}

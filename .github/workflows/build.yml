@@ -32,52 +32,6 @@ jobs:
           go env -w CGO_ENABLED=1
           gcc --version
 
-      # Gitea 的 Push Mirror 只同步分支、不带上 tag；GitHub 要求已发布的 Release
-      # 必须挂在存在的 tag 上，tag 一旦缺失，Release 就会被打回 Draft。这里在每次
-      # push 时按 Release 元数据把缺失的 tag 补回，并把因此降级的 Draft 重新发布。
-      # 只处理"本次补回了 tag"的 Draft，不碰用户刻意留的草稿。GITHUB_TOKEN 的
-      # push 不会触发新 workflow，无自激。PR 场景跳过（无写权限）。
-      - name: Restore release tags and drafts
-        if: github.event_name != 'pull_request'
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          $h = @{
-            Authorization          = "Bearer ${{ secrets.GITHUB_TOKEN }}"
-            Accept                 = "application/vnd.github+json"
-            "X-GitHub-Api-Version" = "2022-11-28"
-          }
-          $api = "https://api.github.com/repos/${{ github.repository }}"
-
-          git fetch origin --unshallow 2>$null
-          git fetch origin --tags 2>$null
-
-          $tags = @(git tag)
-          $rels = @(Invoke-RestMethod -Uri "$api/releases?per_page=100" -Headers $h)
-          foreach ($r in $rels) {
-            $t = [string]$r.tag_name
-            if ([string]::IsNullOrWhiteSpace($t)) { continue }
-            $restored = $false
-            if ($tags -notcontains $t) {
-              $target = [string]$r.target_commitish
-              if ([string]::IsNullOrWhiteSpace($target)) { $target = "main" }
-              git tag $t $target 2>$null
-              if ($LASTEXITCODE -eq 0) {
-                git push origin "refs/tags/$t" 2>$null
-                if ($LASTEXITCODE -eq 0) {
-                  $tags += $t
-                  $restored = $true
-                  "Restored tag: $t -> $target"
-                }
-              }
-            }
-            if ($restored -and $r.draft) {
-              $body = @{ draft = $false } | ConvertTo-Json
-              Invoke-RestMethod -Method Patch -Uri "$api/releases/$($r.id)" -Headers $h -Body $body -ContentType "application/json" | Out-Null
-              "Published draft: $t"
-            }
-          }
-
       - name: Test
         run: go test ./...
 

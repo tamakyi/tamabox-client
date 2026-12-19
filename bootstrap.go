@@ -121,6 +121,8 @@ input[type=file]{display:none}
 .scan-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .scan-form input{padding:8px 10px;border:1px solid #d1d5db;border-radius:4px;font-size:14px;flex:1;min-width:180px}
 #scan-box{margin-top:14px;text-align:center}
+#scan-box p{overflow-wrap:anywhere;word-break:break-all}
+#scan-url{word-break:break-all}
 #scan-qr{border:1px solid #e5e7eb;border-radius:6px;background:#fff;padding:6px}
 #status,#scan-status{margin-top:12px;font-size:13px;min-height:20px}
 .notice{margin-top:16px;padding:10px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;font-size:13px;color:#1e3a8a}
@@ -130,7 +132,7 @@ a{color:#0e6fd0}
 <body><main>
 <img class="logo" src="{{.Logo}}" alt="狼的提问箱">
 <h1>导入狼的提问箱客户端密钥</h1>
-<p class="muted">首次使用可用两种方式登录：导入密钥文件（登录提问箱后台，在「防护设置 → 客户端登录」中导出，导出时需要验证当前密码），或使用已登录站点的手机扫码授权。密钥文件等同于登录凭据，导入后请删除下载目录里的 .tbkey 副本。</p>
+<p class="muted">首次使用可用两种方式登录：导入密钥文件（登录提问箱后台，在「防护设置 → 客户端登录」中导出，导出时需要验证当前密码），或用已登录过提问箱的手机浏览器扫码授权。密钥文件等同于登录凭据，导入后请删除下载目录里的 .tbkey 副本。</p>
 {{if .Message}}<div class="alert">{{.Message}}</div>{{end}}
 {{if .HasActive}}<p class="muted"><a href="/">返回当前站点</a> · <a href="/profiles">管理已保存站点</a></p>{{end}}
 <h2>方式一：导入密钥文件</h2>
@@ -141,16 +143,16 @@ a{color:#0e6fd0}
 </div>
 <p id="status"></p>
 <h2>方式二：扫码授权登录</h2>
-<p class="muted">填写站点地址后点击「扫码登录」，用已登录该站点的手机或浏览器扫码并确认授权，客户端会自动保存并切换站点。</p>
+<p class="muted">填写站点地址并点击「扫码登录」，再用已登录过提问箱的手机浏览器扫描二维码，在手机上确认授权即可自动登录。</p>
 <div class="scan-form">
-  <input id="scan-server" type="url" placeholder="https://box.example.com" autocomplete="off">
+  <input id="scan-server" type="url" placeholder="https://box.example.com" value="https://box.shiroko.one" autocomplete="off">
   <input id="scan-device" type="text" maxlength="50" placeholder="设备名称（可选）">
   <button type="button" class="btn" id="scan-start">扫码登录</button>
 </div>
 <div id="scan-box" hidden>
   <img id="scan-qr" alt="扫码登录二维码" width="220" height="220">
-  <p id="scan-status">请使用已登录该站点的手机扫码确认</p>
-  <p class="muted">或在已登录的浏览器中打开：<a id="scan-url" href="#" target="_blank"></a></p>
+  <p id="scan-status">请使用已登录过提问箱的手机浏览器扫描二维码</p>
+  <p class="muted">或在已登录提问箱的电脑浏览器中打开：<a id="scan-url" href="#" target="_blank"></a></p>
   <button type="button" class="btn" id="scan-restart" hidden>重新生成二维码</button>
 </div>
 <div id="version-notice" class="notice" hidden>
@@ -246,7 +248,7 @@ a{color:#0e6fd0}
       scanImg.src = 'data:image/png;base64,' + d.qr_png;
       scanUrl.textContent = d.url;
       scanUrl.href = d.url;
-      scanStatus.textContent = '请使用已登录该站点的手机扫码确认（' + Math.max(1, Math.round((d.expires_in || 180) / 60)) + ' 分钟内有效）';
+      scanStatus.textContent = '请使用已登录过提问箱的手机浏览器扫码，并在手机上确认授权（' + Math.max(1, Math.round((d.expires_in || 180) / 60)) + ' 分钟内有效）';
       var deadline = Date.now() + (d.expires_in || 180) * 1000;
       scanTimer = setInterval(function () {
         if (Date.now() > deadline) {
