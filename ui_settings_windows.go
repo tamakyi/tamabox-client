@@ -247,11 +247,11 @@ type settingsPage struct {
 	askPwdEdit     *walk.LineEdit
 	pagePwdStatus  *walk.Label
 	askPwdStatus   *walk.Label
-	harassCheck    *walk.CheckBox
+	harassCheck    *uiSwitch
 	blockWordsEdit *walk.TextEdit
-	strictCombo    *walk.ComboBox
+	strictSeg      *uiSegmented
 	tagsEdit       *walk.LineEdit
-	showHomeCheck  *walk.CheckBox
+	showHomeCheck  *uiSwitch
 	securityStatus *walk.Label
 
 	// 设备与两步验证
@@ -492,7 +492,7 @@ func (s *settingsPage) accountTab() declarative.Composite {
 				},
 			},
 			declarative.Label{AssignTo: &s.accountStatus, Text: "修改密码后当前设备密钥会立即失效，需要重新登录。", Font: uiSmallFont, StretchFactor: 1},
-			declarative.VSpacer{},
+			declarative.VSpacer{StretchFactor: 1000},
 		},
 	}
 }
@@ -504,7 +504,7 @@ func (s *settingsPage) featureTab() declarative.Composite {
 	}
 	featureWidget := s.featureTable.widget()
 	featureWidget.StretchFactor = 0
-	featureWidget.MinSize = declarative.Size{Height: 168}
+	featureWidget.MinSize = declarative.Size{Height: 220}
 	featureWidget.MaxSize = declarative.Size{Height: 230}
 	return declarative.Composite{
 		AssignTo:   &s.featureRoot,
@@ -586,7 +586,7 @@ func (s *settingsPage) featureTab() declarative.Composite {
 					},
 				},
 			},
-			declarative.VSpacer{},
+			newUIFillSpacer(uiColSurface).widget(),
 		},
 	}
 }
@@ -614,93 +614,182 @@ func (s *settingsPage) backupTab() declarative.Composite {
 					declarative.HSpacer{},
 				},
 			},
-			declarative.VSpacer{},
+			declarative.VSpacer{StretchFactor: 1000},
 		},
 	}
 }
 
+// settingsCard 把一组设置放进带细描边的白底卡片，统一设置页的分组与留白。
+func settingsCard(title, description string, rows ...declarative.Widget) declarative.Widget {
+	children := make([]declarative.Widget, 0, len(rows)+2)
+	header := make([]declarative.Widget, 0, 3)
+	if title != "" {
+		header = append(header, declarative.Label{Text: title, Font: uiSectionFont, TextColor: uiColText})
+	}
+	if description != "" {
+		header = append(header, declarative.Label{Text: description, Font: uiSmallFont, TextColor: uiColMuted})
+	}
+	if len(header) > 0 {
+		header = append(header, declarative.HSpacer{})
+		children = append(children, declarative.Composite{
+			Layout:   declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 10},
+			Children: header,
+		})
+	}
+	children = append(children, rows...)
+	return declarative.Composite{
+		Background: declarative.SolidColorBrush{Color: uiColBorder},
+		Layout: declarative.VBox{
+			Alignment:   declarative.AlignHNearVNear,
+			Margins:     declarative.Margins{Left: 1, Top: 1, Right: 1, Bottom: 1},
+			SpacingZero: true,
+		},
+		Children: []declarative.Widget{
+			declarative.Composite{
+				Background: uiThemeSurfaceBrush(),
+				Layout: declarative.VBox{
+					Alignment: declarative.AlignHNearVNear,
+					Margins:   declarative.Margins{Left: 18, Top: 10, Right: 18, Bottom: 10},
+					Spacing:   6,
+				},
+				Children: children,
+			},
+		},
+	}
+}
+
+// settingsSwitchWidget 把开关放进一个垂直居中的固定宽度容器里：
+// 同一行有更高的输入框时，开关仍保持 44×24 的尺寸，不会被拉高。
+func settingsSwitchWidget(sw *uiSwitch) declarative.Widget {
+	return declarative.Composite{
+		MaxSize: declarative.Size{Width: 44},
+		Layout:  declarative.VBox{Alignment: declarative.AlignHCenterVCenter, MarginsZero: true, SpacingZero: true},
+		Children: []declarative.Widget{
+			sw.widget(),
+		},
+	}
+}
+
+// securityTab 把内容防护做成居中的单列设置面板：宽屏上也不会被拉成一片散开的表单。
 func (s *settingsPage) securityTab() declarative.Composite {
+	content := s.securityTabContent()
+	content.AssignTo = nil
+	content.Visible = nil
+	content.MaxSize = declarative.Size{Width: 860}
+	return declarative.Composite{
+		AssignTo:   &s.securityRoot,
+		Visible:    false,
+		Background: uiThemeSurfaceBrush(),
+		Layout: declarative.VBox{
+			Alignment:   declarative.AlignHNearVNear,
+			MarginsZero: true,
+			SpacingZero: true,
+		},
+		Children: []declarative.Widget{
+			declarative.Composite{
+				Layout: declarative.HBox{
+					Alignment:   declarative.AlignHNearVNear,
+					MarginsZero: true,
+					SpacingZero: true,
+				},
+				StretchFactor: 1,
+				Children: []declarative.Widget{
+					declarative.HSpacer{},
+					content,
+					declarative.HSpacer{},
+				},
+			},
+			declarative.VSpacer{StretchFactor: 1000},
+		},
+	}
+}
+
+func (s *settingsPage) securityTabContent() declarative.Composite {
+	if s.harassCheck == nil {
+		s.harassCheck = newUISwitch(false, func(bool) { s.saveHarassment() })
+	}
+	if s.showHomeCheck == nil {
+		s.showHomeCheck = newUISwitch(false, nil)
+	}
+	if s.strictSeg == nil {
+		s.strictSeg = newUISegmented([]string{"宽松", "标准", "严格"}, 1, func(int) { s.saveStrictness() })
+	}
 	return declarative.Composite{
 		AssignTo:   &s.securityRoot,
 		Visible:    false,
 		Background: uiThemeSurfaceBrush(),
 		Layout: declarative.VBox{
 			Alignment: declarative.AlignHNearVNear,
-			Margins:   declarative.Margins{Left: 26, Top: 16, Right: 28, Bottom: 16},
-			Spacing:   8,
+			Margins:   declarative.Margins{Left: 26, Top: 12, Right: 26, Bottom: 12},
+			Spacing:   10,
 		},
 		Children: []declarative.Widget{
-			declarative.Composite{
-				Layout: declarative.VBox{Alignment: declarative.AlignHNearVNear, Margins: declarative.Margins{Left: 0, Top: 0, Right: 0, Bottom: 6}, Spacing: 7},
-				Children: []declarative.Widget{
-					declarative.Label{Text: "访问密码", Font: uiSectionFont},
-					declarative.Composite{
-						Layout: declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 8},
-						Children: []declarative.Widget{
-							declarative.Label{AssignTo: &s.pagePwdStatus, Text: "页面访问密码：未设置"},
-							declarative.LineEdit{AssignTo: &s.pagePwdEdit, PasswordMode: true, CueBanner: "新密码（6-30 位，留空关闭）", StretchFactor: 1},
-							declarative.PushButton{Text: "更新页面密码", OnClicked: s.savePagePassword},
-						},
-					},
-					declarative.Composite{
-						Layout: declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 8},
-						Children: []declarative.Widget{
-							declarative.Label{AssignTo: &s.askPwdStatus, Text: "提问密码：未设置"},
-							declarative.LineEdit{AssignTo: &s.askPwdEdit, PasswordMode: true, CueBanner: "新密码（6-30 位，留空关闭）", StretchFactor: 1},
-							declarative.PushButton{Text: "更新提问密码", OnClicked: s.saveAskPassword},
-						},
+			settingsCard("访问密码", "分别保护提问箱页面和提问入口，留空并更新即可关闭",
+				declarative.Composite{
+					Layout: declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 10},
+					Children: []declarative.Widget{
+						declarative.Label{AssignTo: &s.pagePwdStatus, Text: "页面访问密码：未设置", MinSize: declarative.Size{Width: 168}},
+						declarative.LineEdit{AssignTo: &s.pagePwdEdit, PasswordMode: true, CueBanner: "新密码（6-30 位，留空关闭）", MinSize: declarative.Size{Width: 280, Height: 32}},
+						declarative.PushButton{Text: "更新页面密码", OnClicked: s.savePagePassword, MinSize: declarative.Size{Width: 120, Height: 32}},
+						declarative.HSpacer{},
 					},
 				},
-			},
-			declarative.Composite{
-				Layout: declarative.VBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 7},
-				Children: []declarative.Widget{
-					declarative.Label{Text: "防骚扰与审核", Font: uiSectionFont},
-					declarative.Composite{
-						Layout: declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 8},
-						Children: []declarative.Widget{
-							declarative.CheckBox{AssignTo: &s.harassCheck, Text: "仅允许注册用户向我提问"},
-							declarative.PushButton{Text: "保存防骚扰", OnClicked: s.saveHarassment},
-							declarative.HSpacer{},
-						},
-					},
-					declarative.Composite{
-						Layout: declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 8},
-						Children: []declarative.Widget{
-							declarative.Label{Text: "审核严格度"},
-							declarative.ComboBox{AssignTo: &s.strictCombo, Model: []string{"宽松", "标准", "严格"}, CurrentIndex: 0, MinSize: declarative.Size{Width: 104}},
-							declarative.PushButton{Text: "保存严格度", OnClicked: s.saveStrictness},
-							declarative.HSpacer{},
-						},
-					},
-					declarative.Label{Text: "全局屏蔽词（逗号分隔）"},
-					declarative.TextEdit{AssignTo: &s.blockWordsEdit, VScroll: true, MinSize: declarative.Size{Height: 58}, MaxSize: declarative.Size{Height: 58}},
-					declarative.Composite{
-						Layout: declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 8},
-						Children: []declarative.Widget{
-							declarative.PushButton{Text: "保存屏蔽词", OnClicked: s.saveBlockWords},
-							declarative.HSpacer{},
-						},
+				declarative.Composite{
+					Layout: declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 10},
+					Children: []declarative.Widget{
+						declarative.Label{AssignTo: &s.askPwdStatus, Text: "提问密码：未设置", MinSize: declarative.Size{Width: 168}},
+						declarative.LineEdit{AssignTo: &s.askPwdEdit, PasswordMode: true, CueBanner: "新密码（6-30 位，留空关闭）", MinSize: declarative.Size{Width: 280, Height: 32}},
+						declarative.PushButton{Text: "更新提问密码", OnClicked: s.saveAskPassword, MinSize: declarative.Size{Width: 120, Height: 32}},
+						declarative.HSpacer{},
 					},
 				},
-			},
-			declarative.Composite{
-				Layout: declarative.VBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 6},
-				Children: []declarative.Widget{
-					declarative.Label{Text: "标签", Font: uiSectionFont},
-					declarative.Composite{
-						Layout: declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 8},
-						Children: []declarative.Widget{
-							declarative.Label{Text: "标签（逗号分隔）"},
-							declarative.LineEdit{AssignTo: &s.tagsEdit, StretchFactor: 1},
-							declarative.CheckBox{AssignTo: &s.showHomeCheck, Text: "在首页展示"},
-							declarative.PushButton{Text: "保存标签", OnClicked: s.saveTags},
-						},
+			),
+			settingsCard("防骚扰与审核", "修改后立即生效",
+				declarative.Composite{
+					MaxSize: declarative.Size{Height: 28},
+					Layout:  declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 10},
+					Children: []declarative.Widget{
+						settingsSwitchWidget(s.harassCheck),
+						declarative.Label{Text: "仅允许注册用户向我提问", Font: uiFont},
+						declarative.Label{Text: "关闭后，匿名访客也可以提交提问。", Font: uiSmallFont, TextColor: uiColMuted},
+						declarative.HSpacer{},
 					},
 				},
-			},
-			declarative.Label{AssignTo: &s.securityStatus, Text: "", StretchFactor: 1},
-			declarative.VSpacer{},
+				declarative.Composite{
+					MaxSize: declarative.Size{Height: 34},
+					Layout:  declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 10},
+					Children: []declarative.Widget{
+						declarative.Label{Text: "审核严格度", Font: uiFont},
+						s.strictSeg.widget(),
+						declarative.HSpacer{},
+					},
+				},
+			),
+			settingsCard("全局屏蔽词", "多个词用逗号分隔，命中后拦截",
+				declarative.TextEdit{AssignTo: &s.blockWordsEdit, VScroll: true, Background: uiThemeSurfaceBrush(), TextColor: uiColText, MinSize: declarative.Size{Height: 64}, MaxSize: declarative.Size{Height: 64}},
+				declarative.Composite{
+					Layout: declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 8},
+					Children: []declarative.Widget{
+						declarative.PushButton{Text: "保存屏蔽词", OnClicked: s.saveBlockWords, MinSize: declarative.Size{Height: 32}},
+						declarative.HSpacer{},
+					},
+				},
+			),
+			settingsCard("标签", "逗号分隔多个标签，可设置是否在首页展示",
+				declarative.Composite{
+					MaxSize: declarative.Size{Height: 34},
+					Layout:  declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 8},
+					Children: []declarative.Widget{
+						declarative.LineEdit{AssignTo: &s.tagsEdit, StretchFactor: 1, MinSize: declarative.Size{Width: 280, Height: 32}, MaxSize: declarative.Size{Width: 480, Height: 32}},
+						settingsSwitchWidget(s.showHomeCheck),
+						declarative.Label{Text: "在首页展示", Font: uiFont},
+						declarative.HSpacer{},
+						declarative.PushButton{Text: "保存标签", OnClicked: s.saveTags, MinSize: declarative.Size{Width: 88, Height: 32}},
+					},
+				},
+			),
+			declarative.Label{AssignTo: &s.securityStatus, Text: "", Font: uiSmallFont},
+			newUIFillSpacer(uiColSurface).widget(),
 		},
 	}
 }
@@ -800,7 +889,7 @@ func (s *settingsPage) deviceTab() declarative.Composite {
 					declarative.Label{Text: "停用不可恢复，需要当前密码；开启两步验证时还需动态码。"},
 				},
 			},
-			declarative.VSpacer{},
+			newUIFillSpacer(uiColSurface).widget(),
 		},
 	}
 }
@@ -1000,11 +1089,11 @@ func (s *settingsPage) applySettings() {
 	if p.Security.StrictnessLocked {
 		strictIdx = 2
 	}
-	s.strictCombo.SetCurrentIndex(strictIdx)
+	s.strictSeg.SetCurrentIndex(strictIdx)
 	if p.Security.StrictnessLocked {
-		s.strictCombo.SetEnabled(false)
+		s.strictSeg.SetEnabled(false)
 	} else {
-		s.strictCombo.SetEnabled(true)
+		s.strictSeg.SetEnabled(true)
 	}
 	_ = s.tagsEdit.SetText(p.User.Tags)
 	s.showHomeCheck.SetChecked(p.User.ShowInHome)
@@ -1493,7 +1582,9 @@ func (s *settingsPage) saveAskPassword() {
 }
 
 func (s *settingsPage) saveHarassment() {
-	if err := s.app.api.UpdateHarassment(context.Background(), s.harassCheck.Checked()); err != nil {
+	want := s.harassCheck.Checked()
+	if err := s.app.api.UpdateHarassment(context.Background(), want); err != nil {
+		s.harassCheck.SetChecked(!want)
 		showMessageBox(appTitle, "保存防骚扰设置失败："+err.Error())
 		return
 	}
@@ -1510,7 +1601,7 @@ func (s *settingsPage) saveBlockWords() {
 }
 
 func (s *settingsPage) saveStrictness() {
-	strict := []string{"lax", "standard", "strict"}[s.strictCombo.CurrentIndex()]
+	strict := []string{"lax", "standard", "strict"}[s.strictSeg.CurrentIndex()]
 	if err := s.app.api.UpdateModerationStrictness(context.Background(), strict); err != nil {
 		showMessageBox(appTitle, "保存审核严格度失败："+err.Error())
 		return

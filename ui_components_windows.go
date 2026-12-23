@@ -992,6 +992,250 @@ func (n *uiNav) paintPixels(canvas *walk.Canvas, _ walk.Rectangle) error {
 	return nil
 }
 
+// uiSwitch 是设置页用的自绘开关，保持与 CheckBox 相同的 Checked/SetChecked 语义。
+type uiSwitch struct {
+	cw       *walk.CustomWidget
+	checked  bool
+	onToggle func(bool)
+}
+
+func newUISwitch(checked bool, onToggle func(bool)) *uiSwitch {
+	return &uiSwitch{checked: checked, onToggle: onToggle}
+}
+
+func (s *uiSwitch) widget() declarative.CustomWidget {
+	return declarative.CustomWidget{
+		AssignTo:            &s.cw,
+		MinSize:             declarative.Size{Width: 44, Height: 24},
+		MaxSize:             declarative.Size{Width: 44, Height: 24},
+		InvalidatesOnResize: true,
+		PaintPixels:         s.paintPixels,
+		OnMouseDown:         s.onMouseDown,
+	}
+}
+
+func (s *uiSwitch) Checked() bool { return s.checked }
+
+func (s *uiSwitch) SetChecked(checked bool) {
+	if s.checked == checked {
+		return
+	}
+	s.checked = checked
+	s.invalidate()
+}
+
+func (s *uiSwitch) SetEnabled(on bool) {
+	if s.cw != nil {
+		s.cw.SetEnabled(on)
+		s.invalidate()
+	}
+}
+
+func (s *uiSwitch) invalidate() {
+	if s.cw != nil {
+		_ = s.cw.Invalidate()
+	}
+}
+
+func (s *uiSwitch) onMouseDown(_, _ int, button walk.MouseButton) {
+	if button != walk.LeftButton || s.cw == nil || !s.cw.Enabled() {
+		return
+	}
+	_ = s.cw.SetFocus()
+	s.checked = !s.checked
+	s.invalidate()
+	if s.onToggle != nil {
+		s.onToggle(s.checked)
+	}
+}
+
+func (s *uiSwitch) paintPixels(canvas *walk.Canvas, _ walk.Rectangle) error {
+	initUIThemeFonts()
+	if s.cw == nil {
+		return nil
+	}
+	dpi := s.cw.DPI()
+	px := func(v int) int { return walk.IntFrom96DPI(v, dpi) }
+	bounds := s.cw.ClientBoundsPixels()
+	if bounds.Width <= 0 || bounds.Height <= 0 {
+		return nil
+	}
+	trackH := px(20)
+	if trackH > bounds.Height {
+		trackH = bounds.Height
+	}
+	trackY := (bounds.Height - trackH) / 2
+	track := walk.Rectangle{X: 2, Y: trackY, Width: bounds.Width - 4, Height: trackH}
+	trackColor := uiColBorderStrong
+	if s.checked {
+		trackColor = uiColAccent
+	}
+	if !s.cw.Enabled() {
+		trackColor = uiColBorder
+	}
+	_ = uiFillRoundRect(canvas, trackColor, track, trackH/2)
+	knob := trackH - px(4)
+	knobX := track.X + px(2)
+	if s.checked {
+		knobX = track.X + track.Width - knob - px(2)
+	}
+	knobColor := uiColSurface
+	if !s.cw.Enabled() {
+		knobColor = uiColSurface2
+	}
+	_ = uiFillRoundRect(canvas, knobColor, walk.Rectangle{X: knobX, Y: trackY + px(2), Width: knob, Height: knob}, knob/2)
+	return nil
+}
+
+// uiSegmented 是自绘的分段选择器，用来替代设置页里样式普通的下拉框。
+type uiSegmented struct {
+	cw       *walk.CustomWidget
+	items    []string
+	active   int
+	hover    int
+	onSelect func(int)
+	hits     []walk.Rectangle
+}
+
+func newUISegmented(items []string, active int, onSelect func(int)) *uiSegmented {
+	return &uiSegmented{items: append([]string(nil), items...), active: active, hover: -1, onSelect: onSelect}
+}
+
+func (g *uiSegmented) widget() declarative.CustomWidget {
+	return declarative.CustomWidget{
+		AssignTo:            &g.cw,
+		MinSize:             declarative.Size{Width: 216, Height: 32},
+		MaxSize:             declarative.Size{Width: 216, Height: 32},
+		InvalidatesOnResize: true,
+		PaintPixels:         g.paintPixels,
+		OnMouseDown:         g.onMouseDown,
+		OnMouseMove:         g.onMouseMove,
+	}
+}
+
+func (g *uiSegmented) CurrentIndex() int { return g.active }
+
+func (g *uiSegmented) SetCurrentIndex(index int) {
+	if index < 0 || index >= len(g.items) || g.active == index {
+		return
+	}
+	g.active = index
+	g.invalidate()
+}
+
+func (g *uiSegmented) SetEnabled(on bool) {
+	if g.cw != nil {
+		g.cw.SetEnabled(on)
+		g.invalidate()
+	}
+}
+
+func (g *uiSegmented) invalidate() {
+	if g.cw != nil {
+		_ = g.cw.Invalidate()
+	}
+}
+
+func (g *uiSegmented) onMouseDown(x, y int, button walk.MouseButton) {
+	if button != walk.LeftButton || g.cw == nil || !g.cw.Enabled() {
+		return
+	}
+	for i, r := range g.hits {
+		if uiPointInRect(x, y, r) {
+			if i == g.active {
+				return
+			}
+			g.active = i
+			g.invalidate()
+			if g.onSelect != nil {
+				g.onSelect(i)
+			}
+			return
+		}
+	}
+}
+
+func (g *uiSegmented) onMouseMove(x, y int, _ walk.MouseButton) {
+	if g.cw == nil || !g.cw.Enabled() {
+		return
+	}
+	hover := -1
+	for i, r := range g.hits {
+		if uiPointInRect(x, y, r) {
+			hover = i
+			break
+		}
+	}
+	if hover == g.hover {
+		return
+	}
+	g.hover = hover
+	g.invalidate()
+}
+
+func (g *uiSegmented) paintPixels(canvas *walk.Canvas, _ walk.Rectangle) error {
+	initUIThemeFonts()
+	if g.cw == nil || len(g.items) == 0 {
+		return nil
+	}
+	dpi := g.cw.DPI()
+	px := func(v int) int { return walk.IntFrom96DPI(v, dpi) }
+	bounds := g.cw.ClientBoundsPixels()
+	if bounds.Width <= 0 || bounds.Height <= 0 {
+		return nil
+	}
+	_ = uiFillRoundRect(canvas, uiColSurface2, bounds, px(8))
+	enabled := g.cw.Enabled()
+	hits := make([]walk.Rectangle, len(g.items))
+	segmentW := bounds.Width / len(g.items)
+	for i, label := range g.items {
+		r := walk.Rectangle{X: i * segmentW, Y: 0, Width: segmentW, Height: bounds.Height}
+		if i == len(g.items)-1 {
+			r.Width = bounds.Width - i*segmentW
+		}
+		hits[i] = r
+		textColor := uiColSecondary
+		font := uiBodyFont
+		if i == g.active {
+			pill := walk.Rectangle{X: r.X + px(2), Y: px(2), Width: r.Width - px(4), Height: r.Height - px(4)}
+			_ = uiFillRoundRect(canvas, uiColSurface, pill, px(6))
+			_ = uiStrokeRoundRect(canvas, uiColBorder, pill, px(6))
+			textColor, font = uiColAccentText, uiBodyStrongFont
+		} else if i == g.hover {
+			textColor = uiColText
+		}
+		if !enabled && i != g.active {
+			textColor = uiColMuted
+		}
+		_ = canvas.DrawTextPixels(label, font, textColor, r,
+			walk.TextSingleLine|walk.TextVCenter|walk.TextCenter)
+	}
+	g.hits = hits
+	return nil
+}
+
+// uiFillSpacer 是设置页用的空白弹性填充：它在 VBox 里属于「可增长」控件，
+// 用很大的 StretchFactor 把剩余高度全部吃掉，避免纵向布局把空隙平摊到每张卡片上。
+type uiFillSpacer struct {
+	cw    *walk.CustomWidget
+	color walk.Color
+}
+
+func newUIFillSpacer(color walk.Color) *uiFillSpacer {
+	return &uiFillSpacer{color: color}
+}
+
+func (s *uiFillSpacer) widget() declarative.CustomWidget {
+	return declarative.CustomWidget{
+		AssignTo:      &s.cw,
+		StretchFactor: 1000,
+		MinSize:       declarative.Size{Height: 1},
+		PaintPixels: func(canvas *walk.Canvas, bounds walk.Rectangle) error {
+			return uiFillRect(canvas, s.color, bounds)
+		},
+	}
+}
+
 func mustUIBrush(color walk.Color) walk.Brush {
 	b, _ := walk.NewSolidColorBrush(color)
 	return b
