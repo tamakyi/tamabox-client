@@ -1,17 +1,61 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+func TestParseKeyFile(t *testing.T) {
+	valid := []byte(`{"version":1,"server":"https://box.example.com/","token":" tbk_a ","device":"PC"}`)
+	k, err := parseKeyFile(valid)
+	if err != nil {
+		t.Fatalf("valid key: %v", err)
+	}
+	if k.Server != "https://box.example.com" || k.Token != "tbk_a" || k.Device != "PC" {
+		t.Fatalf("parsed = %+v", k)
+	}
+	// 允许 UTF-8 BOM。
+	if _, err := parseKeyFile(append([]byte{0xEF, 0xBB, 0xBF}, valid...)); err != nil {
+		t.Fatalf("bom key: %v", err)
+	}
+	if _, err := parseKeyFile([]byte(`{"version":1,"server":"http://127.0.0.1:5877","token":"tbk_local"}`)); err != nil {
+		t.Fatalf("loopback http should be allowed: %v", err)
+	}
+	bad := []string{
+		`not json`,
+		`{"version":2,"server":"https://a.example.com","token":"tbk_a"}`,
+		`{"version":1,"server":"https://a.example.com"}`,
+		`{"version":1,"server":"http://a.example.com","token":"tbk_a"}`,
+		`{"version":1,"server":"ftp://a.example.com","token":"tbk_a"}`,
+		`{"version":1,"server":"https://a.example.com","token":"tbk_a","target":"https://evil.example"}`,
+		`{"version":1,"server":"https://a.example.com","token":"tbk_a","target":"//evil.example"}`,
+	}
+	for _, raw := range bad {
+		if _, err := parseKeyFile([]byte(raw)); err == nil {
+			t.Errorf("parseKeyFile(%q) should fail", raw)
+		}
+	}
+}
+
+func TestValidateServerURL(t *testing.T) {
+	for _, ok := range []string{"https://box.example.com", "https://box.example.com/", "http://127.0.0.1:8080", "http://localhost:3000", "http://[::1]:8080"} {
+		if _, err := validateServerURL(ok); err != nil {
+			t.Errorf("validateServerURL(%q) unexpected err: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "box.example.com", "http://box.example.com", "https://user:pass@box.example.com", "https://box.example.com/?a=1", "javascript:alert(1)"} {
+		if _, err := validateServerURL(bad); err == nil {
+			t.Errorf("validateServerURL(%q) should fail", bad)
+		}
+	}
+}
 
 func TestCompareVersions(t *testing.T) {
 	cases := []struct {
@@ -87,43 +131,15 @@ func TestWindowSizePersistence(t *testing.T) {
 	}
 }
 
-func doJSONRequest(t *testing.T, method, url, origin string, body interface{}, out interface{}) int {
-	t.Helper()
-	var reader io.Reader
-	if body != nil {
-		raw, _ := json.Marshal(body)
-		reader = strings.NewReader(string(raw))
-	}
-	req, err := http.NewRequest(method, url, reader)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if origin != "" {
-		req.Header.Set("Origin", origin)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("%s %s: %v", method, url, err)
-	}
-	defer resp.Body.Close()
-	if out != nil {
-		_ = json.NewDecoder(resp.Body).Decode(out)
-	}
-	return resp.StatusCode
-}
-
-func TestLocalServerScanProfilesAndVersion(t *testing.T) {
+func TestScanStartPollAndServerVersion(t *testing.T) {
 	old := clientVersion
 	clientVersion = "1.0.0"
 	t.Cleanup(func() { clientVersion = old })
 
 	var pollCount int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/api/v1/client/scan/start":
+		switch r.URL.Path {
+		case "/api/v1/client/scan/start":
 			if r.Method != http.MethodPost {
 				w.WriteHeader(http.StatusMethodNotAllowed)
 				return
@@ -134,7 +150,7 @@ func TestLocalServerScanProfilesAndVersion(t *testing.T) {
 				"qr_png":     base64.StdEncoding.EncodeToString([]byte("fake-png")),
 				"expires_in": 180,
 			})
-		case r.URL.Path == "/api/v1/client/scan/tbs_scan_code":
+		case "/api/v1/client/scan/tbs_scan_code":
 			if atomic.AddInt32(&pollCount, 1) == 1 {
 				_ = json.NewEncoder(w).Encode(map[string]string{"status": "pending"})
 				return
@@ -148,7 +164,7 @@ func TestLocalServerScanProfilesAndVersion(t *testing.T) {
 					"device":  "扫码设备",
 				},
 			})
-		case r.URL.Path == "/api/v1/client/version":
+		case "/api/v1/client/version":
 			_ = json.NewEncoder(w).Encode(map[string]string{
 				"latest_version": "9.9.9",
 				"min_version":    "1.0.0",
@@ -160,145 +176,43 @@ func TestLocalServerScanProfilesAndVersion(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	keyPath := filepath.Join(t.TempDir(), "TamaBox", "client.key")
-	url, stop, err := startLocalServer(keyPath)
+	ctx := context.Background()
+	start, err := startScan(ctx, upstream.URL, "扫码设备")
 	if err != nil {
-		t.Fatalf("start local server: %v", err)
+		t.Fatalf("startScan: %v", err)
 	}
-	defer stop()
-	origin := strings.TrimRight(url, "/")
-
-	// 跨来源发起扫码应被拒绝。
-	var denied struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
+	if start.Code != "tbs_scan_code" || start.URL == "" || start.QRPng == "" || start.ExpiresIn != 180 {
+		t.Fatalf("start = %+v", start)
 	}
-	code := doJSONRequest(t, http.MethodPost, origin+"/api/scan/start", "http://evil.example",
-		map[string]string{"server": upstream.URL}, &denied)
-	if code != http.StatusForbidden || denied.OK {
-		t.Fatalf("cross-origin scan start = %d %+v", code, denied)
+	status, key, err := pollScan(ctx, upstream.URL, start.Code)
+	if err != nil || status != "pending" || key != nil {
+		t.Fatalf("first poll: status=%q key=%+v err=%v", status, key, err)
+	}
+	status, key, err = pollScan(ctx, upstream.URL, start.Code)
+	if err != nil || status != "approved" || key == nil || key.Token != "tbk_from_scan" || key.Device != "扫码设备" {
+		t.Fatalf("second poll: status=%q key=%+v err=%v", status, key, err)
 	}
 
-	var start struct {
-		OK    bool   `json:"ok"`
-		Code  string `json:"code"`
-		QRPng string `json:"qr_png"`
-	}
-	code = doJSONRequest(t, http.MethodPost, origin+"/api/scan/start", origin,
-		map[string]string{"server": upstream.URL, "device": "扫码设备"}, &start)
-	if code != http.StatusOK || !start.OK || start.Code != "tbs_scan_code" || start.QRPng == "" {
-		t.Fatalf("scan start = %d %+v", code, start)
-	}
-
-	var poll struct {
-		OK     bool   `json:"ok"`
-		Status string `json:"status"`
-	}
-	doJSONRequest(t, http.MethodPost, origin+"/api/scan/poll", origin, map[string]string{}, &poll)
-	if poll.Status != "pending" {
-		t.Fatalf("first poll = %+v", poll)
-	}
-	doJSONRequest(t, http.MethodPost, origin+"/api/scan/poll", origin, map[string]string{}, &poll)
-	if poll.Status != "approved" {
-		t.Fatalf("second poll = %+v", poll)
-	}
-	saved, err := loadKeyFile(keyPath)
-	if err != nil || saved.Token != "tbk_from_scan" || saved.Server != upstream.URL {
-		t.Fatalf("scan saved key = %+v err=%v", saved, err)
-	}
-
-	// 版本检查
-	var ver struct {
-		OK              bool   `json:"ok"`
-		Current         string `json:"current"`
-		Latest          string `json:"latest"`
-		UpdateAvailable bool   `json:"update_available"`
-		DownloadURL     string `json:"download_url"`
-	}
-	code = doJSONRequest(t, http.MethodPost, origin+"/api/version", origin, map[string]string{}, &ver)
-	if code != http.StatusOK || !ver.OK || !ver.UpdateAvailable || ver.DownloadURL == "" || ver.Current != "1.0.0" {
-		t.Fatalf("version check = %d %+v", code, ver)
-	}
-
-	// 再导入第二个站点，然后测试多站点切换与删除。
-	second := `{"version":1,"server":"https://second.example.com","token":"tbk_second","device":"第二站点"}`
-	req, _ := http.NewRequest(http.MethodPost, origin+"/api/import", strings.NewReader(second))
-	req.Header.Set("Content-Type", "text/plain")
-	req.Header.Set("Origin", origin)
-	resp, err := http.DefaultClient.Do(req)
+	info, err := fetchServerVersion(ctx, upstream.URL)
 	if err != nil {
-		t.Fatalf("import second: %v", err)
+		t.Fatalf("fetchServerVersion: %v", err)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("import second status = %d", resp.StatusCode)
+	if info.LatestVersion != "9.9.9" || info.MinVersion != "1.0.0" || info.DownloadURL != "https://upstream.example/download" {
+		t.Fatalf("version info = %+v", info)
 	}
-	store, err := loadProfileStore(keyPath)
-	if err != nil || len(store.Profiles) != 2 {
-		t.Fatalf("store after import = %+v err=%v", store, err)
+	st := buildVersionStatus(info)
+	if !st.UpdateAvailable || st.Unsupported {
+		t.Fatalf("version status = %+v", st)
 	}
-	active, _ := loadKeyFile(keyPath)
-	if active.Token != "tbk_second" {
-		t.Fatalf("import should activate new profile: %+v", active)
+
+	// 保存扫码密钥并确保可以持久化到 profile store。
+	path := filepath.Join(t.TempDir(), "client.key")
+	mgr := newProfileManager(path)
+	key.Server = strings.TrimRight(key.Server, "/")
+	if err := mgr.AddProfile(key); err != nil {
+		t.Fatalf("add scan profile: %v", err)
 	}
-	var firstID string
-	for _, p := range store.Profiles {
-		if p.Token == "tbk_from_scan" {
-			firstID = p.ID
-		}
-	}
-	// 管理页应同时列出两个站点。
-	resp, err = http.Get(origin + "/profiles")
-	if err != nil {
-		t.Fatalf("GET /profiles: %v", err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if !strings.Contains(string(body), "第二站点") || !strings.Contains(string(body), upstream.URL) || !strings.Contains(string(body), "当前") {
-		t.Fatalf("profiles page missing entries: %s", body)
-	}
-	// 切换站点
-	var act struct {
-		OK bool `json:"ok"`
-	}
-	doJSONRequest(t, http.MethodPost, origin+"/api/profiles/activate", origin, map[string]string{"id": firstID}, &act)
-	if !act.OK {
-		t.Fatalf("activate failed: %+v", act)
-	}
-	if k, err := loadKeyFile(keyPath); err != nil || k.Token != "tbk_from_scan" {
-		t.Fatalf("active after switch = %+v err=%v", k, err)
-	}
-	// 删除当前站点，应切换到剩下的站点
-	var del struct {
-		OK    bool `json:"ok"`
-		Empty bool `json:"empty"`
-	}
-	doJSONRequest(t, http.MethodPost, origin+"/api/profiles/delete", origin, map[string]string{"id": firstID}, &del)
-	if !del.OK || del.Empty {
-		t.Fatalf("delete active = %+v", del)
-	}
-	if k, err := loadKeyFile(keyPath); err != nil || k.Token != "tbk_second" {
-		t.Fatalf("active after delete = %+v err=%v", k, err)
-	}
-	// 删除最后一个站点 -> 回到导入页
-	var lastID string
-	if st, _ := loadProfileStore(keyPath); len(st.Profiles) == 1 {
-		lastID = st.Profiles[0].ID
-	}
-	doJSONRequest(t, http.MethodPost, origin+"/api/profiles/delete", origin, map[string]string{"id": lastID}, &del)
-	if !del.OK || !del.Empty {
-		t.Fatalf("delete last = %+v", del)
-	}
-	if _, err := os.Stat(keyPath); !os.IsNotExist(err) {
-		t.Fatalf("删除最后一个站点后应移除密钥文件, stat err=%v", err)
-	}
-	resp, err = http.Get(url)
-	if err != nil {
-		t.Fatalf("GET / after delete all: %v", err)
-	}
-	body, _ = io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if !strings.Contains(string(body), "选择密钥文件") || !strings.Contains(string(body), "扫码登录") {
-		t.Fatalf("should show import page: %s", body)
+	if active, _ := mgr.Active(); active == nil || active.Token != "tbk_from_scan" {
+		t.Fatalf("active = %+v", active)
 	}
 }

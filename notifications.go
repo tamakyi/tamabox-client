@@ -57,12 +57,25 @@ type notificationState struct {
 	lastID      uint
 }
 
+// clientNotificationAction 保存最近一次已弹出的提问通知，供托盘菜单的
+// 「打开最新通知 / 标记已读 / 稍后提醒」使用。仅保存在内存中，不落盘。
+type clientNotificationAction struct {
+	Server     string
+	Token      string
+	Target     string
+	Title      string
+	Body       string
+	QuestionID uint
+	At         time.Time
+}
+
 type notificationPoller struct {
-	manager *profileManager
-	stopCh  chan struct{}
-	doneCh  chan struct{}
-	mu      sync.Mutex
-	states  map[string]notificationState
+	manager    *profileManager
+	stopCh     chan struct{}
+	doneCh     chan struct{}
+	mu         sync.Mutex
+	states     map[string]notificationState
+	lastAction *clientNotificationAction
 
 	// cancelStream 取消当前 SSE 连接的 context（Stop 或 profile 切换时触发）。
 	cancelStream   context.CancelFunc
@@ -72,14 +85,22 @@ type notificationPoller struct {
 	pollInterval  time.Duration
 	reconnectBase time.Duration
 	reconnectMax  time.Duration
+
+	// onInvalidKey 在当前激活密钥被服务端撤销并清理后触发，供原生界面重新加载或回到登录页。
+	onInvalidKey func()
 }
 
 func startNotificationPoller(manager *profileManager) *notificationPoller {
+	return startNotificationPollerWithHook(manager, nil)
+}
+
+func startNotificationPollerWithHook(manager *profileManager, onInvalidKey func()) *notificationPoller {
 	p := &notificationPoller{
-		manager: manager,
-		stopCh:  make(chan struct{}),
-		doneCh:  make(chan struct{}),
-		states:  make(map[string]notificationState),
+		manager:      manager,
+		stopCh:       make(chan struct{}),
+		doneCh:       make(chan struct{}),
+		states:       make(map[string]notificationState),
+		onInvalidKey: onInvalidKey,
 	}
 	go p.run()
 	return p
@@ -340,6 +361,18 @@ func (p *notificationPoller) notifyAndAdvance(key *keyFile, profileKey string, s
 	if summary.Latest.Link != "" {
 		target = strings.TrimRight(key.Server, "/") + summary.Latest.Link
 	}
+	action := &clientNotificationAction{
+		Server:     key.Server,
+		Token:      key.Token,
+		Target:     target,
+		Title:      title,
+		Body:       body,
+		QuestionID: summary.Latest.ID,
+		At:         time.Now(),
+	}
+	p.mu.Lock()
+	p.lastAction = action
+	p.mu.Unlock()
 	notifyDesktopWithClick(title, body, target)
 	nextID := summary.LatestID
 	if summary.Latest.ID > nextID {
@@ -361,6 +394,19 @@ func (p *notificationPoller) setState(key string, st notificationState) {
 	p.mu.Unlock()
 }
 
+func (p *notificationPoller) latestAction() *clientNotificationAction {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lastAction == nil {
+		return nil
+	}
+	copyValue := *p.lastAction
+	return &copyValue
+}
+
 // handleInvalidKey 处理服务端明确判定的密钥失效：清掉本地失效配置、通知用户，
 // 并移除该 profile 的轮询基线，使失效密钥不再被后续周期反复轮询。
 func (p *notificationPoller) handleInvalidKey(profileKey string) {
@@ -374,6 +420,9 @@ func (p *notificationPoller) handleInvalidKey(profileKey string) {
 		notifyDesktop(appTitle, "客户端登录已失效，请重新导入密钥或扫码登录。")
 	} else {
 		notifyDesktop(appTitle, "当前站点登录已失效，已切换到其他站点。")
+	}
+	if p.onInvalidKey != nil {
+		p.onInvalidKey()
 	}
 }
 

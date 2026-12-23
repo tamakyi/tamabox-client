@@ -37,18 +37,6 @@ func waitUpdateState(t *testing.T, svc *updateService, states ...string) updateS
 	}
 }
 
-func TestRenderUpdatePage(t *testing.T) {
-	page, err := renderUpdateHTML()
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
-	for _, want := range []string{"/api/update/state", "/api/update/start", "/api/update/retry"} {
-		if !strings.Contains(page, want) {
-			t.Errorf("update page missing %q", want)
-		}
-	}
-}
-
 func TestSanitizeVersionName(t *testing.T) {
 	if got := sanitizeVersionName(" v1.0.3 "); got != "v1.0.3" {
 		t.Fatalf("got %q", got)

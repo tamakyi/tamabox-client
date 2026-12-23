@@ -63,12 +63,15 @@ const (
 	tpmRightButton = 0x0002
 	tpmReturnCmd   = 0x0100
 
-	menuShow        = 1
-	menuHide        = 2
-	menuProfiles    = 3
-	menuImport      = 4
-	menuExit        = 5
-	menuCheckUpdate = 6
+	menuShow         = 1
+	menuHide         = 2
+	menuProfiles     = 3
+	menuImport       = 4
+	menuExit         = 5
+	menuCheckUpdate  = 6
+	menuNotifyOpen   = 7
+	menuNotifyRead   = 8
+	menuNotifySnooze = 9
 )
 
 var (
@@ -123,22 +126,36 @@ type trayPoint struct {
 }
 
 type trayController struct {
-	mu            sync.Mutex
-	hwnd          uintptr
-	oldProc       uintptr
-	data          notifyIconData
-	icon          uintptr
-	smallIcon     uintptr
-	bigIcon       uintptr
-	active        bool
-	closed        bool
-	hideNotified  bool
-	pendingNav    string
-	localBase     string
-	navigate      func(string)
-	quit          func()
-	onClose       func()
-	onCheckUpdate func()
+	mu             sync.Mutex
+	hwnd           uintptr
+	oldProc        uintptr
+	data           notifyIconData
+	icon           uintptr
+	smallIcon      uintptr
+	bigIcon        uintptr
+	active         bool
+	closed         bool
+	allowClose     bool
+	hideNotified   bool
+	pendingNav     string
+	localBase      string
+	navigate       func(string)
+	quit           func()
+	onClose        func()
+	onCheckUpdate  func()
+	onNotifyOpen   func()
+	onNotifyRead   func()
+	onNotifySnooze func()
+}
+
+// SetNotificationActions 交给系统托盘菜单的三个提问通知快捷操作。回调在
+// 主窗口 UI 线程上执行（调用方负责转回 UI 线程）。
+func (t *trayController) SetNotificationActions(open, markRead, snooze func()) {
+	t.mu.Lock()
+	t.onNotifyOpen = open
+	t.onNotifyRead = markRead
+	t.onNotifySnooze = snooze
+	t.mu.Unlock()
 }
 
 var (
@@ -146,7 +163,24 @@ var (
 	activeTray   *trayController
 
 	mainWndProc = syscall.NewCallback(mainWindowProc)
+
+	desktopTargetHandlerMu sync.RWMutex
+	desktopTargetHandler   func(string) bool
 )
+
+// setDesktopTargetHandler 设置原生界面处理通知点击目标的回调；返回 true 表示已消费，不再交给浏览器。
+func setDesktopTargetHandler(fn func(string) bool) {
+	desktopTargetHandlerMu.Lock()
+	desktopTargetHandler = fn
+	desktopTargetHandlerMu.Unlock()
+}
+
+func currentDesktopTargetHandler() func(string) bool {
+	desktopTargetHandlerMu.RLock()
+	fn := desktopTargetHandler
+	desktopTargetHandlerMu.RUnlock()
+	return fn
+}
 
 func setActiveTray(t *trayController) {
 	activeTrayMu.Lock()
@@ -395,6 +429,9 @@ func (t *trayController) handleBalloonClick() {
 	if target == "" {
 		return
 	}
+	if handler := currentDesktopTargetHandler(); handler != nil && handler(target) {
+		return
+	}
 	if t.localBase != "" && strings.HasPrefix(target, t.localBase) {
 		if t.navigate != nil {
 			t.navigate(target)
@@ -407,6 +444,18 @@ func (t *trayController) handleBalloonClick() {
 	}
 	if t.navigate != nil {
 		t.navigate(target)
+	}
+}
+
+// RequestCloseWindow 放行一次真正的主窗口关闭（退出/切换站点时使用），
+// 否则关闭消息会被托盘逻辑拦截成“隐藏到托盘”。
+func (t *trayController) RequestCloseWindow() {
+	t.mu.Lock()
+	t.allowClose = true
+	hwnd := t.hwnd
+	t.mu.Unlock()
+	if hwnd != 0 {
+		procPostMessageW.Call(hwnd, wmClose, 0, 0)
 	}
 }
 
@@ -435,6 +484,21 @@ func (t *trayController) showMenu() {
 	appendMenuString(hmenu, mfString, menuImport, "添加站点")
 	procAppendMenuW.Call(hmenu, mfSeparator, 0, 0)
 	appendMenuString(hmenu, mfString, menuCheckUpdate, "检查更新")
+	t.mu.Lock()
+	onNotifyOpen, onNotifyRead, onNotifySnooze := t.onNotifyOpen, t.onNotifyRead, t.onNotifySnooze
+	t.mu.Unlock()
+	if onNotifyOpen != nil || onNotifyRead != nil || onNotifySnooze != nil {
+		procAppendMenuW.Call(hmenu, mfSeparator, 0, 0)
+		if onNotifyOpen != nil {
+			appendMenuString(hmenu, mfString, menuNotifyOpen, "打开最新通知")
+		}
+		if onNotifyRead != nil {
+			appendMenuString(hmenu, mfString, menuNotifyRead, "标记最新提问已读")
+		}
+		if onNotifySnooze != nil {
+			appendMenuString(hmenu, mfString, menuNotifySnooze, "10 分钟后再提醒")
+		}
+	}
 	procAppendMenuW.Call(hmenu, mfSeparator, 0, 0)
 	appendMenuString(hmenu, mfString, menuExit, "退出")
 
@@ -470,6 +534,18 @@ func (t *trayController) showMenu() {
 		if t.onCheckUpdate != nil {
 			t.onCheckUpdate()
 		}
+	case menuNotifyOpen:
+		if onNotifyOpen != nil {
+			onNotifyOpen()
+		}
+	case menuNotifyRead:
+		if onNotifyRead != nil {
+			onNotifyRead()
+		}
+	case menuNotifySnooze:
+		if onNotifySnooze != nil {
+			onNotifySnooze()
+		}
 	case menuExit:
 		if t.quit != nil {
 			t.quit()
@@ -492,11 +568,17 @@ func mainWindowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			}
 			return 0
 		case wmClose:
-			if t.onClose != nil {
-				t.onClose()
+			t.mu.Lock()
+			allow := t.allowClose
+			t.mu.Unlock()
+			if !allow {
+				if t.onClose != nil {
+					t.onClose()
+				}
+				t.hideToTray()
+				return 0
 			}
-			t.hideToTray()
-			return 0
+			// 允许关闭：继续交给 walk 的窗口过程完成 Dispose/销毁。
 		case wmSysCommand:
 			if wParam&0xFFF0 == scMinimize {
 				t.hideToTray()
@@ -528,17 +610,19 @@ func notifyDesktopWithClick(title, message, target string) bool {
 	return false
 }
 
-// showExistingInstanceWindow 唤醒已运行实例（可能已隐藏到托盘），找到则返回 true。
+// showExistingInstanceWindow 唤醒已运行实例（可能已隐藏到托盘或停在登录页），找到则返回 true。
 func showExistingInstanceWindow() bool {
-	cls, err := syscall.UTF16PtrFromString("webview")
-	if err != nil {
-		return false
+	if cls, err := syscall.UTF16PtrFromString(`\o/ Walk_MainWindow_Class \o/`); err == nil {
+		if hwnd, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(cls)), 0); hwnd != 0 {
+			showWindowForeground(hwnd)
+			return true
+		}
 	}
 	title, err := syscall.UTF16PtrFromString(appTitle)
 	if err != nil {
 		return false
 	}
-	hwnd, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(title)))
+	hwnd, _, _ := procFindWindowW.Call(0, uintptr(unsafe.Pointer(title)))
 	if hwnd == 0 {
 		return false
 	}

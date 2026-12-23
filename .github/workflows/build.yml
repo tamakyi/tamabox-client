@@ -22,16 +22,7 @@ jobs:
           go-version: '1.27.5'
           cache: true
 
-      # WebView2 绑定走 CGO，需要 gcc。windows-latest 已预装 MinGW-w64
-      # (C:\mingw64\bin)，显式加入 PATH 并核验，避免 "exec: gcc: not found"。
-      - name: Ensure C compiler (MinGW)
-        shell: pwsh
-        run: |
-          "C:\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          $env:PATH = "C:\mingw64\bin;$env:PATH"
-          go env -w CGO_ENABLED=1
-          gcc --version
-
+      # 原生 Win32 界面（walk）为纯 Go 实现，不需要 CGO / MinGW / WebView2。
       - name: Test
         run: go test ./...
 
@@ -75,7 +66,7 @@ jobs:
             ## 狼的提问箱桌面客户端 ${{ github.ref_name }}
 
             - 编译工具链：**Go 1.27.5**（含 2026-12 安全修复）
-            - 目标平台：Windows x64 · WebView2
+            - 目标平台：Windows x64 · 原生 Win32 界面（不依赖 WebView2）
 
             **永远下载最新版**（固定直链，自动指向最新正式版）：
             https://github.com/${{ github.repository }}/releases/latest/download/tamabox-client-latest.exe

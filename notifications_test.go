@@ -154,12 +154,6 @@ func TestFormatQuestionNotification(t *testing.T) {
 	}
 }
 
-func TestExternalLinksJSMarksDesktopClient(t *testing.T) {
-	if !strings.Contains(externalLinksJS, "window.__tbDesktopClient = true") {
-		t.Fatal("注入脚本应标记桌面客户端，避免网页端重复弹通知/显示铃铛")
-	}
-}
-
 func TestOpenNotificationStreamSendsTokenInHeader(t *testing.T) {
 	var gotAuth, gotLastID, gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
