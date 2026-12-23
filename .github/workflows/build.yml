@@ -29,11 +29,15 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}"
-          if ($version -eq "main") { $version = "dev" }
-          $asset = "tamabox-client-$version-go1.27.5.exe"
+          $ref = "${{ github.ref_name }}"
+          $version = $ref -replace '^[vV]', ''
+          $assetTag = $ref
+          if ($ref -eq "main") { $version = "dev"; $assetTag = "dev" }
+          $asset = "tamabox-client-$assetTag-go1.27.5.exe"
           go build -ldflags "-H windowsgui -X main.clientVersion=$version" -o $asset .
           if (-not (Test-Path $asset)) { throw "构建产物缺失" }
+          $reported = (& $asset --version | Out-String).Trim()
+          if ($reported -notlike "*$version*") { throw "客户端版本号未注入：期望 $version，实际 $reported" }
           $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
           "$hash  $asset" | Out-File -FilePath "$asset.sha256" -Encoding ascii
 

@@ -105,7 +105,7 @@ func (c *imageCache) fetch(ctx context.Context, rawURL string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "image/webp,image/avif,image/png,image/jpeg,image/gif,image/*;q=0.8")
-	req.Header.Set("User-Agent", appTitle+"/"+clientVersion)
+	req.Header.Set("User-Agent", appTitle+"/"+currentClientVersion())
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return nil, err

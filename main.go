@@ -21,7 +21,20 @@ const (
 
 // clientVersion 客户端版本号，可通过 -ldflags "-X main.clientVersion=x.y.z" 覆盖；
 // 启动时与站点 /api/v1/client/version 比较，提示更新或最低版本要求。
-var clientVersion = "1.0.0"
+var clientVersion = "1.0.5"
+
+// currentClientVersion 统一去掉构建标签可能带上的 v/V 前缀，避免界面出现
+// 「当前版本 v1.0.5、最新版 1.0.5」这种格式不一致。
+func currentClientVersion() string {
+	v := strings.TrimSpace(clientVersion)
+	for len(v) > 0 && (v[0] == 'v' || v[0] == 'V') {
+		v = v[1:]
+	}
+	if v == "" {
+		return "dev"
+	}
+	return v
+}
 
 const singleInstanceMutexName = `Local\TamaBoxDesktopClient`
 
@@ -109,7 +122,7 @@ func main() {
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Fprintf(os.Stdout, "狼的提问箱客户端 %s\n", clientVersion)
+		fmt.Fprintf(os.Stdout, "狼的提问箱客户端 %s\n", currentClientVersion())
 		return
 	}
 

@@ -710,7 +710,7 @@ func TestEvalWindowsClient(t *testing.T) {
 
 func (s *evalSuite) testVersionAndUpdate(t *testing.T) {
 	ctx := s.ctx
-	s.check("env.client_version", clientVersion == "1.0.0", "clientVersion=%q", clientVersion)
+	s.check("env.client_version", currentClientVersion() == "1.0.5", "clientVersion=%q", clientVersion)
 
 	// 站点版本接口
 	info, err := fetchServerVersion(ctx, s.base)

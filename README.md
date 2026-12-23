@@ -21,6 +21,7 @@ Windows 原生桌面客户端，把 [TamaBox 提问箱](https://github.com/tamak
 - **数据洞察**：原生概览仪表盘，展示今天/7 天/30 天/累计的浏览、访客、提问与回答，回答率、24 小时回复率、平均回复用时、访问高峰时段、30 天趋势、时段分布、提问处理漏斗和服务端生成的结论。
 - **草稿自动保存**：回答、追问回答和私聊输入 500ms 防抖保存；重新进入编辑或重启客户端后自动恢复。草稿按当前站点密钥隔离，并使用与密钥相同的 Windows DPAPI 加密落盘。
 - **剪贴板与拖拽图片**：回答和私聊输入区提供「粘贴图片」，可直接粘贴截图；也可以把本地图片文件拖入窗口，作为当前回答或私聊消息的图片。
+- **两步验证二维码**：设置里的「设备与两步验证」生成 TOTP 绑定密钥后，直接在客户端内显示可扫描二维码，并提供「复制密钥与链接」作为手动添加的回退方式。
 - **图片预览与缓存**：提问/回答/私聊图片在客户端内显示，点击可在应用内预览窗口翻页；图片按 URL 缓存到系统用户缓存目录，缓存命中后可离线查看（默认上限 600 个文件 / 128MB）。
 - **私聊**：会话列表与消息记录，发送文本/图片消息、拉黑/取消拉黑、删除会话；图片直接显示在消息气泡中。
 - **新提问通知**：后台通过 SSE 接收通知，有新提问弹系统通知，点击可跳转到对应题目；窗口最小化/关闭后隐藏到托盘，通知照常运行。托盘右键菜单的「通知快捷操作」可打开最新通知、直接把最新提问标记为已读，或设置 10 分钟后再提醒。
@@ -70,13 +71,13 @@ go build -o tamabox-client.exe .
 发布版建议隐藏控制台窗口并注入版本号：
 
 ```bash
-go build -ldflags "-H windowsgui -X main.clientVersion=1.0.0" -o tamabox-client.exe .
+go build -ldflags "-H windowsgui -X main.clientVersion=1.0.5" -o tamabox-client.exe .
 ```
 
 在 Linux/macOS 上可直接交叉编译 Windows 版（`CGO_ENABLED=0`）：
 
 ```bash
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-H windowsgui -X main.clientVersion=1.0.0" -o tamabox-client.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-H windowsgui -X main.clientVersion=1.0.5" -o tamabox-client.exe .
 ```
 
 图标资源通过 `app.rc` / `rsrc_windows_amd64.syso` 嵌入；重新生成图标后需同步更新 `.syso`，否则发布包仍是旧图标。

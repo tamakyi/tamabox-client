@@ -255,22 +255,27 @@ type settingsPage struct {
 	securityStatus *walk.Label
 
 	// 设备与两步验证
-	keyTable       *uiList
-	keyModel       clientKeyTableModel
-	keyStatus      *walk.Label
-	revokeKeyBtn   *walk.PushButton
-	revokeAllBtn   *walk.PushButton
-	createKeyBtn   *walk.PushButton
-	totpStatus     *walk.Label
-	totpSecretView *walk.TextEdit
-	totpCodeEdit   *walk.LineEdit
-	totpSetupBtn   *walk.PushButton
-	totpEnableBtn  *walk.PushButton
-	totpDisableBtn *walk.PushButton
-	totpRegenBtn   *walk.PushButton
-	deactivateBtn  *walk.PushButton
-	backupBtn      *walk.PushButton
-	backupStatus   *walk.Label
+	keyTable          *uiList
+	keyModel          clientKeyTableModel
+	keyStatus         *walk.Label
+	revokeKeyBtn      *walk.PushButton
+	revokeAllBtn      *walk.PushButton
+	createKeyBtn      *walk.PushButton
+	totpStatus        *walk.Label
+	totpQRBox         *walk.Composite
+	totpQRView        *walk.ImageView
+	totpManualBtn     *walk.PushButton
+	totpPendingSecret string
+	totpPendingURI    string
+	totpSecretView    *walk.TextEdit
+	totpCodeEdit      *walk.LineEdit
+	totpSetupBtn      *walk.PushButton
+	totpEnableBtn     *walk.PushButton
+	totpDisableBtn    *walk.PushButton
+	totpRegenBtn      *walk.PushButton
+	deactivateBtn     *walk.PushButton
+	backupBtn         *walk.PushButton
+	backupStatus      *walk.Label
 
 	settings *clientSettings
 	keys     *clientKeysResponse
@@ -752,6 +757,38 @@ func (s *settingsPage) deviceTab() declarative.Composite {
 							declarative.PushButton{AssignTo: &s.totpRegenBtn, Text: "重新生成恢复码…"},
 						},
 					},
+					declarative.Composite{
+						AssignTo: &s.totpQRBox,
+						Visible:  false,
+						Layout:   declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 16},
+						Children: []declarative.Widget{
+							declarative.Composite{
+								MinSize:    declarative.Size{Width: 136, Height: 136},
+								MaxSize:    declarative.Size{Width: 136, Height: 136},
+								Background: declarative.SolidColorBrush{Color: uiColBorder},
+								Layout:     declarative.VBox{Margins: declarative.Margins{Left: 1, Top: 1, Right: 1, Bottom: 1}, SpacingZero: true},
+								Children: []declarative.Widget{
+									declarative.ImageView{
+										AssignTo: &s.totpQRView,
+										MinSize:  declarative.Size{Width: 134, Height: 134},
+										MaxSize:  declarative.Size{Width: 134, Height: 134},
+										Mode:     declarative.ImageViewModeShrink,
+									},
+								},
+							},
+							declarative.Composite{
+								Layout: declarative.VBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 8},
+								Children: []declarative.Widget{
+									declarative.Label{
+										Text:          "用 Microsoft Authenticator、Google Authenticator 或支持 TOTP 的密码管理器扫描二维码。\n\n无法扫码时，可复制手动密钥与链接后粘贴到验证器。\n二维码仅用于本次绑定，请勿分享给他人。",
+										Font:          uiSmallFont,
+										StretchFactor: 1,
+									},
+									declarative.PushButton{AssignTo: &s.totpManualBtn, Text: "复制密钥与链接", MinSize: declarative.Size{Width: 132, Height: 30}},
+								},
+							},
+						},
+					},
 					declarative.TextEdit{AssignTo: &s.totpSecretView, ReadOnly: true, VScroll: true, Background: uiThemeSurfaceBrush(), TextColor: uiColText, MinSize: declarative.Size{Height: 48}, MaxSize: declarative.Size{Height: 48}},
 				},
 			},
@@ -797,6 +834,7 @@ func (s *settingsPage) bind() {
 	})
 	s.createKeyBtn.Clicked().Attach(s.createKey)
 	s.totpSetupBtn.Clicked().Attach(s.setupTOTP)
+	s.totpManualBtn.Clicked().Attach(s.copyTOTPManual)
 	s.totpEnableBtn.Clicked().Attach(s.enableTOTP)
 	s.totpDisableBtn.Clicked().Attach(s.disableTOTP)
 	s.totpRegenBtn.Clicked().Attach(s.regenerateTOTPCodes)
@@ -813,6 +851,7 @@ func (s *settingsPage) bind() {
 	uiStyleButton(s.revokeAllBtn, uiButtonDanger)
 	uiStyleButton(s.createKeyBtn, uiButtonOutline)
 	uiStyleButton(s.totpSetupBtn, uiButtonOutline)
+	uiStyleButton(s.totpManualBtn, uiButtonOutline)
 	uiStyleButton(s.totpEnableBtn, uiButtonOutline)
 	uiStyleButton(s.totpDisableBtn, uiButtonOutline)
 	uiStyleButton(s.totpRegenBtn, uiButtonOutline)
@@ -969,6 +1008,8 @@ func (s *settingsPage) applySettings() {
 	}
 	_ = s.tagsEdit.SetText(p.User.Tags)
 	s.showHomeCheck.SetChecked(p.User.ShowInHome)
+	// 刷新设置后旧的待绑定二维码不再代表当前页面状态；需要时由 setupTOTP 重新显示。
+	s.clearTOTPQR()
 	if p.Security.TOTPEnabled {
 		_ = s.totpStatus.SetText("两步验证：已开启（恢复码剩余请以开启时显示为准）")
 		s.totpSetupBtn.SetEnabled(false)
@@ -1659,8 +1700,14 @@ func (s *settingsPage) setupTOTP() {
 		return
 	}
 	_ = s.totpSecretView.SetText("密钥：" + secret + "\r\n\r\n" + uri)
+	s.totpPendingSecret = secret
+	s.totpPendingURI = uri
 	s.totpEnableBtn.SetEnabled(true)
-	_ = s.totpStatus.SetText("已生成待确认密钥：添加到验证器后输入动态码并确认开启")
+	if err := s.showTOTPQR(uri); err != nil {
+		_ = s.totpStatus.SetText("已生成待确认密钥；二维码生成失败，请复制下方密钥手动添加到验证器。")
+	} else {
+		_ = s.totpStatus.SetText("已生成待确认密钥：用验证器扫描二维码或手动输入下方密钥，再输入动态码并确认开启。")
+	}
 }
 
 func (s *settingsPage) enableTOTP() {

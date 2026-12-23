@@ -17,7 +17,7 @@ func clientHTTP() *http.Client {
 }
 
 func setClientHeaders(req *http.Request) {
-	req.Header.Set("User-Agent", "TamaBoxClient/"+clientVersion)
+	req.Header.Set("User-Agent", "TamaBoxClient/"+currentClientVersion())
 }
 
 type scanStartResult struct {
@@ -302,7 +302,7 @@ func compareVersions(a, b string) int {
 
 func buildVersionStatus(info *serverVersionInfo) *clientVersionStatus {
 	st := &clientVersionStatus{
-		Current:     clientVersion,
+		Current:     currentClientVersion(),
 		Latest:      info.LatestVersion,
 		Min:         info.MinVersion,
 		DownloadURL: info.DownloadURL,
