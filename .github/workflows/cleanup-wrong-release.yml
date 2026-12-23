@@ -1,0 +1,29 @@
+name: Cleanup Superseded Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/cleanup-wrong-release.yml
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Delete superseded v1.0.5.2 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          tag=v1.0.5.2
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release delete "$tag" --yes
+            echo "deleted release $tag"
+          else
+            echo "release $tag already absent"
+          fi
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" >/dev/null 2>&1 || true
