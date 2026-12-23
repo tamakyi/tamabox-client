@@ -232,3 +232,28 @@ func itoaInt64(v int64) string {
 	}
 	return string(buf[i:])
 }
+
+var (
+	uiProcCreateRoundRectRgn = uiGDI32DLL.NewProc("CreateRoundRectRgn")
+	uiProcSetWindowRgn       = uiUser32DLL.NewProc("SetWindowRgn")
+)
+
+// uiRoundComposite 给普通容器（如提问/回答卡片）套一个圆角窗口区域。
+// 圆角由父容器统一裁剪，卡片里的正文与图片就属于同一张卡片。
+func uiRoundComposite(c *walk.Composite, radius int) {
+	if c == nil {
+		return
+	}
+	bounds := c.ClientBoundsPixels()
+	if bounds.Width <= 0 || bounds.Height <= 0 {
+		return
+	}
+	diameter := uintptr(walk.IntFrom96DPI(radius, c.DPI()) * 2)
+	if diameter < 2 {
+		diameter = 2
+	}
+	rgn, _, _ := uiProcCreateRoundRectRgn.Call(0, 0, uintptr(bounds.Width+1), uintptr(bounds.Height+1), diameter, diameter)
+	if rgn != 0 {
+		uiProcSetWindowRgn.Call(uintptr(c.Handle()), rgn, 1)
+	}
+}

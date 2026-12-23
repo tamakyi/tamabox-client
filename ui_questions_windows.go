@@ -190,6 +190,8 @@ type questionPage struct {
 	questionTitle                                                    *walk.Label
 	answerTitle                                                      *walk.Label
 	detailTabs                                                       *uiTabs
+	questionCard                                                     *walk.Composite
+	answerCard                                                       *walk.Composite
 	answerPanel                                                      *walk.Composite
 	followUpPanel                                                    *walk.Composite
 	managePanel                                                      *walk.Composite
@@ -247,6 +249,10 @@ type questionPage struct {
 	followUpDraftGen   int
 	answerLimit        int
 	followUpLimit      int
+	contentFitH        int
+	contentFitMin      int
+	answerFitH         int
+	answerFitMin       int
 }
 
 func (q *questionPage) page() declarative.Composite {
@@ -257,13 +263,14 @@ func (q *questionPage) page() declarative.Composite {
 		}
 		q.contentView = newUIMarkdownView(68)
 		q.contentView.SetAutoHeight(true)
-		q.contentView.onFit = q.applyReadingStretch
+		q.contentView.onFit = q.onContentViewFit
 		q.contentView.SetBaseURL(baseURL)
-		q.contentView.SetCardStyle(uiColAccentSoft, uiColAccentMark, 10, 14, 12)
+		q.contentView.SetCardStyle(uiColAccentSoft, 0, 0, 14, 12)
 		q.answerView = newUIMarkdownView(76)
 		q.answerView.SetAutoHeight(true)
+		q.answerView.onFit = q.onAnswerViewFit
 		q.answerView.SetBaseURL(baseURL)
-		q.answerView.SetCardStyle(uiColSuccessSoft, uiColSuccessMark, 10, 14, 12)
+		q.answerView.SetCardStyle(uiColSuccessSoft, 0, 0, 14, 12)
 		q.followUpPreview = newUIMarkdownView(78)
 		q.followUpPreview.SetBaseURL(baseURL)
 		syncUI := func(fn func()) {
@@ -281,6 +288,10 @@ func (q *questionPage) page() declarative.Composite {
 				showUIImageViewer(q.app.win, q.app, defaultImageCache, q.detail.AnswerImages, i)
 			}
 		})
+		q.askImagesStrip.background = uiColAccentSoft
+		q.askImagesStrip.padLeft, q.askImagesStrip.padRight = 14, 14
+		q.answerImagesStrip.background = uiColSuccessSoft
+		q.answerImagesStrip.padLeft, q.answerImagesStrip.padRight = 14, 14
 	}
 	if q.table == nil {
 		q.table = newUIList(76, "这个筛选下还没有提问")
@@ -302,9 +313,6 @@ func (q *questionPage) page() declarative.Composite {
 	followWidget.MaxSize = declarative.Size{Height: 118}
 	contentWidget := q.contentView.widget()
 	answerWidget := q.answerView.widget()
-	// 提问 / 回答正文吃满详情面板的剩余高度：提问略窄、回答略宽。
-	contentWidget.StretchFactor = 45
-	answerWidget.StretchFactor = 1
 	answerWidget.Visible = false
 	followUpPreviewWidget := q.followUpPreview.widget()
 	followUpPreviewWidget.Visible = false
@@ -312,6 +320,28 @@ func (q *questionPage) page() declarative.Composite {
 	askStripWidget.Visible = false
 	answerStripWidget := q.answerImagesStrip.widget()
 	answerStripWidget.Visible = false
+	questionCardWidget := declarative.Composite{
+		AssignTo:   &q.questionCard,
+		Visible:    false,
+		Background: declarative.SolidColorBrush{Color: uiColAccentSoft},
+		Layout: declarative.VBox{
+			Alignment:   declarative.AlignHNearVNear,
+			MarginsZero: true,
+			SpacingZero: true,
+		},
+		Children: []declarative.Widget{contentWidget, askStripWidget},
+	}
+	answerCardWidget := declarative.Composite{
+		AssignTo:   &q.answerCard,
+		Visible:    false,
+		Background: declarative.SolidColorBrush{Color: uiColSuccessSoft},
+		Layout: declarative.VBox{
+			Alignment:   declarative.AlignHNearVNear,
+			MarginsZero: true,
+			SpacingZero: true,
+		},
+		Children: []declarative.Widget{answerWidget, answerStripWidget},
+	}
 	return declarative.Composite{
 		AssignTo:   &q.root,
 		Background: uiThemeBgBrush(),
@@ -393,14 +423,12 @@ func (q *questionPage) page() declarative.Composite {
 									declarative.PushButton{AssignTo: &q.copyQuestionBtn, Text: "复制", MinSize: declarative.Size{Height: 26}},
 								},
 							},
-							contentWidget,
-							askStripWidget,
+							questionCardWidget,
 							declarative.Composite{MinSize: declarative.Size{Height: 1}, MaxSize: declarative.Size{Height: 1}, Background: declarative.SolidColorBrush{Color: uiColBorder}},
 							q.detailTabs.widget(),
 							declarative.Composite{
-								AssignTo:      &q.answerPanel,
-								StretchFactor: 55,
-								Layout:        declarative.VBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 6},
+								AssignTo: &q.answerPanel,
+								Layout:   declarative.VBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 6},
 								Children: []declarative.Widget{
 									declarative.Composite{
 										Layout: declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 8},
@@ -414,7 +442,7 @@ func (q *questionPage) page() declarative.Composite {
 											declarative.HSpacer{},
 										},
 									},
-									answerWidget,
+									answerCardWidget,
 									declarative.TextEdit{
 										AssignTo:   &q.answerEdit,
 										Visible:    false,
@@ -422,9 +450,9 @@ func (q *questionPage) page() declarative.Composite {
 										HScroll:    false,
 										Background: uiThemeSurfaceBrush(),
 										TextColor:  uiColText,
-										MinSize:    declarative.Size{Height: 86},
+										MinSize:    declarative.Size{Height: 140},
+										MaxSize:    declarative.Size{Height: 140},
 									},
-									answerStripWidget,
 									declarative.Composite{
 										AssignTo: &q.answerEditTools,
 										Visible:  false,
@@ -495,6 +523,7 @@ func (q *questionPage) page() declarative.Composite {
 									declarative.Label{AssignTo: &q.manageHint, Text: "阅读标记、置顶与隐私设置只影响箱主后台。", Font: uiSmallFont},
 								},
 							},
+							newUIFillSpacer(uiColSurface).widget(),
 						},
 					},
 				},
@@ -589,6 +618,12 @@ func (q *questionPage) bind() {
 	uiColorLabel(q.askImagesLabel, uiColMuted)
 	uiColorLabel(q.answerImagesLabel, uiColMuted)
 	q.moreBtn.SetEnabled(false)
+	if q.questionCard != nil {
+		q.questionCard.BoundsChanged().Attach(func() { uiRoundComposite(q.questionCard, 10) })
+	}
+	if q.answerCard != nil {
+		q.answerCard.BoundsChanged().Attach(func() { uiRoundComposite(q.answerCard, 10) })
+	}
 	q.detailTabs.SetActive(0)
 	q.setDetailTab(0)
 	q.clearDetail("请选择一条提问查看详情")
@@ -702,11 +737,15 @@ func (q *questionPage) refreshAnswerPanel() {
 		q.answerEdit.SetEnabled(composing)
 		q.answerEdit.SetVisible(composing)
 	}
+	answerVisible := answered && !composing
+	if q.answerCard != nil {
+		q.answerCard.SetVisible(answerVisible)
+	}
 	if q.answerView != nil && q.answerView.cw != nil {
-		q.answerView.cw.SetVisible(answered && !composing)
+		q.answerView.cw.SetVisible(answerVisible && strings.TrimSpace(d.Answer) != "")
 	}
 	if q.answerImagesStrip != nil && q.answerImagesStrip.cw != nil {
-		q.answerImagesStrip.cw.SetVisible(hasDetail && len(d.AnswerImages) > 0)
+		q.answerImagesStrip.cw.SetVisible(answerVisible && len(d.AnswerImages) > 0)
 	}
 	if q.answerEditTools != nil {
 		q.answerEditTools.SetVisible(composing)
@@ -758,26 +797,77 @@ func (q *questionPage) refreshAnswerPanel() {
 	q.refreshReadingSizing()
 }
 
-// refreshReadingSizing 决定提问正文是占满剩余空间（还没有回答、也没有在写回答），
-// 还是收缩到内容高度、把剩余高度让给回答区。
+// refreshReadingSizing 在回答区的显隐或正文高度变化后，重新计算卡片高度上限和布局权重。
 func (q *questionPage) refreshReadingSizing() {
-	if q.contentView == nil || q.contentView.cw == nil {
-		return
+	if q.answerView != nil && q.answerView.cw != nil && q.answerView.cw.Visible() {
+		q.answerView.fitHeightToContent()
 	}
-	fill := q.detail != nil && !q.detail.IsAnswered && !q.answerComposing
-	q.contentView.SetFillRemaining(fill)
+	q.updateReadingStretch()
 }
 
-// applyReadingStretch 在内容高度测量完成后调整「提问 / 回答」的布局权重：
-// 提问内容很短、用不到多余高度时，把几乎全部剩余高度让给回答区，
-// 避免 walk 把富余高度按权重分给用不到它的提问正文后凭空浪费掉。
-func (q *questionPage) applyReadingStretch(height, minHeight int) {
-	if q.detail == nil || (!q.detail.IsAnswered && !q.answerComposing) {
+func (q *questionPage) onContentViewFit(height, minHeight int) {
+	q.contentFitH, q.contentFitMin = height, minHeight
+	q.updateReadingStretch()
+}
+
+func (q *questionPage) onAnswerViewFit(height, minHeight int) {
+	q.answerFitH, q.answerFitMin = height, minHeight
+	q.updateReadingStretch()
+}
+
+func (q *questionPage) visibleImageStripHeight(strip *uiImageStrip) int {
+	if strip == nil || strip.cw == nil || !strip.cw.Visible() {
+		return 0
+	}
+	if h := strip.cw.BoundsPixels().Height; h > 0 {
+		return h
+	}
+	return walk.IntFrom96DPI(74, strip.cw.DPI())
+}
+
+// updateReadingStretch 依据正文实际需要的高度，为提问卡和回答面板分配伸展权重：
+// 内容短时不抢占剩余高度；内容长时只长到自己的自然高度；
+// 两块内容都吃完后，多余高度由详情面板底部的填充控件统一吸收，不再散成行间空白。
+func (q *questionPage) updateReadingStretch() {
+	if q.detailPanel == nil || q.questionCard == nil || q.answerPanel == nil || q.contentView == nil || q.contentView.cw == nil {
 		return
 	}
-	contentFactor, answerFactor := 45, 55
-	if height <= minHeight {
-		contentFactor, answerFactor = 1, 1000
+	contentTarget := q.contentFitH
+	if contentTarget <= 0 {
+		contentTarget = walk.IntFrom96DPI(68, q.contentView.cw.DPI())
+	}
+	contentTarget += q.visibleImageStripHeight(q.askImagesStrip)
+	_ = q.questionCard.SetMinMaxSizePixels(walk.Size{}, walk.Size{Height: contentTarget})
+
+	answerGrowth := 0
+	answerVisible := q.answerCard != nil && q.answerCard.Visible()
+	if answerVisible {
+		answerTarget := q.answerFitH
+		if answerTarget <= 0 {
+			answerTarget = walk.IntFrom96DPI(76, q.answerView.cw.DPI())
+		}
+		answerTarget += q.visibleImageStripHeight(q.answerImagesStrip)
+		_ = q.answerCard.SetMinMaxSizePixels(walk.Size{}, walk.Size{Height: answerTarget})
+		if g := q.answerFitH - q.answerFitMin; g > 0 {
+			answerGrowth = g
+		}
+	}
+
+	panelMin := q.answerPanel.MinSizeHint().Height
+	_ = q.answerPanel.SetMinMaxSizePixels(walk.Size{}, walk.Size{Height: panelMin + answerGrowth})
+
+	contentGrowth := 0
+	if q.questionCard.Visible() {
+		if g := q.contentFitH - q.contentFitMin; g > 0 {
+			contentGrowth = g
+		}
+	}
+	contentFactor, answerFactor := 1, 1
+	if contentGrowth > 0 {
+		contentFactor = contentGrowth*100 + 1
+	}
+	if answerGrowth > 0 {
+		answerFactor = answerGrowth*100 + 1
 	}
 	q.setReadingStretch(contentFactor, answerFactor)
 }
@@ -797,8 +887,8 @@ func (q *questionPage) setReadingStretch(contentFactor, answerFactor int) {
 			_ = l.SetStretchFactor(w, factor)
 		}
 	}
-	if q.contentView != nil && q.contentView.cw != nil {
-		set(q.contentView.cw, contentFactor)
+	if q.questionCard != nil {
+		set(q.questionCard, contentFactor)
 	}
 	if q.answerPanel != nil {
 		set(q.answerPanel, answerFactor)
@@ -1214,6 +1304,9 @@ func (q *questionPage) applyDetail(d *clientQuestionDetail) {
 	normalizeQuestionDetail(d)
 	q.detail = d
 	q.currentID = d.ID
+	if q.questionCard != nil {
+		q.questionCard.SetVisible(true)
+	}
 	if q.detailTitle != nil {
 		_ = q.detailTitle.SetText(fmt.Sprintf("提问 #%d", d.ID))
 	}
@@ -1308,6 +1401,9 @@ func (q *questionPage) clearDetail(msg string) {
 	q.detail = nil
 	q.currentID = 0
 	q.answerComposing = false
+	if q.questionCard != nil {
+		q.questionCard.SetVisible(false)
+	}
 	if q.detailTitle != nil {
 		_ = q.detailTitle.SetText("提问详情")
 	}

@@ -209,7 +209,7 @@ type settingsPage struct {
 	nameEdit       *walk.LineEdit
 	introEdit      *walk.LineEdit
 	languageCombo  *walk.ComboBox
-	notifyCheck    *walk.CheckBox
+	notifyCheck    *uiSwitch
 	telegramEdit   *walk.LineEdit
 	themeCombo     *walk.ComboBox
 	saveProfileBtn *walk.PushButton
@@ -356,147 +356,125 @@ func (s *settingsPage) switchSection(index int) {
 	}
 }
 
+func settingsLabel(text string, width int) declarative.Widget {
+	return declarative.Label{Text: text, Font: uiFont, MinSize: declarative.Size{Width: width}}
+}
+
+func settingsFormRow(children ...declarative.Widget) declarative.Widget {
+	return declarative.Composite{
+		MaxSize:  declarative.Size{Height: 34},
+		Layout:   declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 10},
+		Children: children,
+	}
+}
+
+// accountTab 把账号设置放进与内容防护一致的居中卡片列，并按统一的标签 / 输入框列宽对齐。
 func (s *settingsPage) accountTab() declarative.Composite {
+	content := s.accountTabContent()
+	content.AssignTo = nil
+	content.Visible = nil
+	content.MaxSize = declarative.Size{Width: 860}
 	return declarative.Composite{
 		AssignTo:   &s.accountRoot,
+		Visible:    false,
 		Background: uiThemeSurfaceBrush(),
 		Layout: declarative.VBox{
-			Alignment: declarative.AlignHNearVNear,
-			Margins:   declarative.Margins{Left: 26, Top: 16, Right: 28, Bottom: 16},
-			Spacing:   8,
+			Alignment:   declarative.AlignHNearVNear,
+			MarginsZero: true,
+			SpacingZero: true,
 		},
 		Children: []declarative.Widget{
 			declarative.Composite{
-				Layout: declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 8},
+				Layout: declarative.HBox{
+					Alignment:   declarative.AlignHNearVNear,
+					MarginsZero: true,
+					SpacingZero: true,
+				},
+				StretchFactor: 1,
 				Children: []declarative.Widget{
-					declarative.Label{Text: "个人资料", Font: uiSectionFont},
 					declarative.HSpacer{},
-					declarative.CheckBox{AssignTo: &s.notifyCheck, Text: "接收邮件通知"},
-					declarative.PushButton{AssignTo: &s.saveProfileBtn, Text: "保存资料", MinSize: declarative.Size{Width: 90, Height: 32}},
-				},
-			},
-			declarative.Composite{
-				Layout: declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 16},
-				Children: []declarative.Widget{
-					declarative.Composite{
-						StretchFactor: 3,
-						Layout:        declarative.VBox{MarginsZero: true, Spacing: 4},
-						Children: []declarative.Widget{
-							declarative.Label{Text: "昵称", Font: uiSmallFont},
-							declarative.LineEdit{AssignTo: &s.nameEdit, MinSize: declarative.Size{Height: 32}},
-						},
-					},
-					declarative.Composite{
-						StretchFactor: 2,
-						Layout:        declarative.VBox{MarginsZero: true, Spacing: 4},
-						Children: []declarative.Widget{
-							declarative.Label{Text: "界面语言", Font: uiSmallFont},
-							declarative.ComboBox{AssignTo: &s.languageCombo, Model: []string{"简体中文", "繁體中文", "English", "日本語"}, CurrentIndex: 0, MinSize: declarative.Size{Width: 160, Height: 32}},
-						},
-					},
-				},
-			},
-			declarative.Composite{
-				Layout: declarative.VBox{MarginsZero: true, Spacing: 4},
-				Children: []declarative.Widget{
-					declarative.Label{Text: "介绍", Font: uiSmallFont},
-					declarative.LineEdit{AssignTo: &s.introEdit, MinSize: declarative.Size{Height: 32}},
-				},
-			},
-			declarative.Composite{
-				Layout: declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 16},
-				Children: []declarative.Widget{
-					declarative.Composite{
-						StretchFactor: 3,
-						Layout:        declarative.VBox{MarginsZero: true, Spacing: 4},
-						Children: []declarative.Widget{
-							declarative.Label{Text: "Telegram Chat ID", Font: uiSmallFont},
-							declarative.LineEdit{AssignTo: &s.telegramEdit, MinSize: declarative.Size{Height: 32}},
-						},
-					},
-					declarative.Composite{
-						StretchFactor: 2,
-						Layout:        declarative.VBox{MarginsZero: true, Spacing: 4},
-						Children: []declarative.Widget{
-							declarative.Label{Text: "站点主题", Font: uiSmallFont},
-							declarative.ComboBox{AssignTo: &s.themeCombo, Model: []string{"跟随站点默认"}, CurrentIndex: 0, MinSize: declarative.Size{Width: 180, Height: 32}},
-						},
-					},
-				},
-			},
-			declarative.Composite{MinSize: declarative.Size{Height: 1}, MaxSize: declarative.Size{Height: 1}, Background: declarative.SolidColorBrush{Color: uiColBorder}},
-			declarative.Composite{
-				Layout: declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 8},
-				Children: []declarative.Widget{
-					declarative.Label{Text: "私聊设置", Font: uiSectionFont},
-					declarative.HSpacer{},
-					declarative.PushButton{AssignTo: &s.saveChatBtn, Text: "保存私聊设置", MinSize: declarative.Size{Height: 32}},
-				},
-			},
-			declarative.Composite{
-				Layout: declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 16},
-				Children: []declarative.Widget{
-					declarative.Composite{
-						Layout: declarative.VBox{MarginsZero: true, Spacing: 4},
-						Children: []declarative.Widget{
-							declarative.Label{Text: "单会话消息上限", Font: uiSmallFont},
-							declarative.LineEdit{AssignTo: &s.chatMaxEdit, MinSize: declarative.Size{Width: 110, Height: 32}},
-						},
-					},
-					declarative.Composite{
-						Layout: declarative.VBox{MarginsZero: true, Spacing: 4},
-						Children: []declarative.Widget{
-							declarative.Label{Text: "每日消息上限（0 = 不限）", Font: uiSmallFont},
-							declarative.LineEdit{AssignTo: &s.chatDailyEdit, MinSize: declarative.Size{Width: 110, Height: 32}},
-						},
-					},
+					content,
 					declarative.HSpacer{},
 				},
 			},
-			declarative.Composite{MinSize: declarative.Size{Height: 1}, MaxSize: declarative.Size{Height: 1}, Background: declarative.SolidColorBrush{Color: uiColBorder}},
-			declarative.Composite{
-				Layout: declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 8},
-				Children: []declarative.Widget{
-					declarative.Label{Text: "修改密码", Font: uiSectionFont},
-					declarative.HSpacer{},
-					declarative.PushButton{AssignTo: &s.changePwdBtn, Text: "修改密码", MinSize: declarative.Size{Height: 32}},
-				},
-			},
-			declarative.Composite{
-				Layout: declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 16},
-				Children: []declarative.Widget{
-					declarative.Composite{
-						StretchFactor: 1,
-						Layout:        declarative.VBox{MarginsZero: true, Spacing: 4},
-						Children: []declarative.Widget{
-							declarative.Label{Text: "当前密码", Font: uiSmallFont},
-							declarative.LineEdit{AssignTo: &s.oldPwdEdit, PasswordMode: true, MinSize: declarative.Size{Height: 32}},
-						},
-					},
-					declarative.Composite{
-						StretchFactor: 1,
-						Layout:        declarative.VBox{MarginsZero: true, Spacing: 4},
-						Children: []declarative.Widget{
-							declarative.Label{Text: "新密码", Font: uiSmallFont},
-							declarative.LineEdit{AssignTo: &s.newPwdEdit, PasswordMode: true, MinSize: declarative.Size{Height: 32}},
-						},
-					},
-					declarative.Composite{
-						StretchFactor: 1,
-						Layout:        declarative.VBox{MarginsZero: true, Spacing: 4},
-						Children: []declarative.Widget{
-							declarative.Label{Text: "动态码（开启两步验证时）", Font: uiSmallFont},
-							declarative.LineEdit{AssignTo: &s.pwdCodeEdit, MinSize: declarative.Size{Height: 32}},
-						},
-					},
-				},
-			},
-			declarative.Label{AssignTo: &s.accountStatus, Text: "修改密码后当前设备密钥会立即失效，需要重新登录。", Font: uiSmallFont, StretchFactor: 1},
 			declarative.VSpacer{StretchFactor: 1000},
 		},
 	}
 }
 
+func (s *settingsPage) accountTabContent() declarative.Composite {
+	if s.notifyCheck == nil {
+		s.notifyCheck = newUISwitch(false, nil)
+	}
+	return declarative.Composite{
+		Background: uiThemeSurfaceBrush(),
+		Layout: declarative.VBox{
+			Alignment: declarative.AlignHNearVNear,
+			Margins:   declarative.Margins{Left: 26, Top: 12, Right: 26, Bottom: 12},
+			Spacing:   10,
+		},
+		Children: []declarative.Widget{
+			settingsCard("个人资料", "展示在提问箱主页上的信息",
+				settingsFormRow(
+					settingsLabel("昵称", 110),
+					declarative.LineEdit{AssignTo: &s.nameEdit, MinSize: declarative.Size{Width: 260, Height: 32}},
+					settingsLabel("界面语言", 80),
+					declarative.ComboBox{AssignTo: &s.languageCombo, Model: []string{"简体中文", "繁體中文", "English", "日本語"}, CurrentIndex: 0, MinSize: declarative.Size{Width: 150, Height: 32}},
+					declarative.HSpacer{},
+				),
+				settingsFormRow(
+					settingsLabel("介绍", 110),
+					declarative.LineEdit{AssignTo: &s.introEdit, MinSize: declarative.Size{Width: 450, Height: 32}},
+					declarative.HSpacer{},
+				),
+				settingsFormRow(
+					settingsLabel("Telegram Chat ID", 110),
+					declarative.LineEdit{AssignTo: &s.telegramEdit, MinSize: declarative.Size{Width: 260, Height: 32}},
+					settingsLabel("站点主题", 80),
+					declarative.ComboBox{AssignTo: &s.themeCombo, Model: []string{"跟随站点默认"}, CurrentIndex: 0, MinSize: declarative.Size{Width: 150, Height: 32}},
+					declarative.HSpacer{},
+				),
+				settingsFormRow(
+					settingsSwitchWidget(s.notifyCheck),
+					declarative.Label{Text: "接收邮件通知", Font: uiFont},
+					declarative.HSpacer{},
+					declarative.PushButton{AssignTo: &s.saveProfileBtn, Text: "保存资料", MinSize: declarative.Size{Width: 96, Height: 32}},
+				),
+			),
+			settingsCard("私聊设置", "限制单个会话的消息数量和每日发送上限",
+				settingsFormRow(
+					settingsLabel("单会话消息上限", 120),
+					declarative.LineEdit{AssignTo: &s.chatMaxEdit, MinSize: declarative.Size{Width: 110, Height: 32}},
+					settingsLabel("每日消息上限（0 = 不限）", 190),
+					declarative.LineEdit{AssignTo: &s.chatDailyEdit, MinSize: declarative.Size{Width: 110, Height: 32}},
+					declarative.HSpacer{},
+				),
+				settingsFormRow(
+					declarative.HSpacer{},
+					declarative.PushButton{AssignTo: &s.saveChatBtn, Text: "保存私聊设置", MinSize: declarative.Size{Width: 120, Height: 32}},
+				),
+			),
+			settingsCard("修改密码", "修改后当前设备密钥会立即失效，需要重新登录",
+				settingsFormRow(
+					settingsLabel("当前密码", 100),
+					declarative.LineEdit{AssignTo: &s.oldPwdEdit, PasswordMode: true, MinSize: declarative.Size{Width: 190, Height: 32}},
+					settingsLabel("新密码", 80),
+					declarative.LineEdit{AssignTo: &s.newPwdEdit, PasswordMode: true, MinSize: declarative.Size{Width: 190, Height: 32}},
+					declarative.HSpacer{},
+				),
+				settingsFormRow(
+					settingsLabel("动态码", 100),
+					declarative.LineEdit{AssignTo: &s.pwdCodeEdit, MinSize: declarative.Size{Width: 190, Height: 32}},
+					declarative.Label{Text: "开启两步验证时填写", Font: uiSmallFont, TextColor: uiColMuted},
+					declarative.HSpacer{},
+					declarative.PushButton{AssignTo: &s.changePwdBtn, Text: "修改密码", MinSize: declarative.Size{Width: 96, Height: 32}},
+				),
+			),
+			declarative.Label{AssignTo: &s.accountStatus, Text: "", Font: uiSmallFont},
+			newUIFillSpacer(uiColSurface).widget(),
+		},
+	}
+}
 func (s *settingsPage) featureTab() declarative.Composite {
 	if s.featureTable == nil {
 		s.featureTable = newUIList(68, "暂无功能数据")

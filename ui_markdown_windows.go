@@ -566,9 +566,6 @@ type uiMarkdownView struct {
 	// 当前宽度下内容实际需要的高度。父布局按内容分配空间，短内容不会
 	// 留下一大片空白，长内容仍可在视图内滚动。
 	autoHeight bool
-	// fillRemaining 为 true 时取消最大高度，由父布局把剩余空间全部交给它。
-	// 用于「还没有回答」的提问正文：此时没有回答区来承接剩余高度。
-	fillRemaining bool
 	// onFit 在自适应高度测量完成后回调，供页面按内容是否需要额外空间调整布局权重。
 	onFit func(height, minHeight int)
 	// 卡片外观：背景、描边、圆角与内边距（内边距为 96 DPI 下的像素）。
@@ -613,7 +610,7 @@ func (v *uiMarkdownView) widget() declarative.CustomWidget {
 		PaintPixels:         v.paintPixels,
 		OnMouseDown:         v.onMouseDown,
 	}
-	if v.autoHeight || v.fillRemaining {
+	if v.autoHeight {
 		w.OnSizeChanged = func() { v.fitHeightToContent() }
 	} else {
 		w.MaxSize = declarative.Size{Height: v.height}
@@ -621,28 +618,10 @@ func (v *uiMarkdownView) widget() declarative.CustomWidget {
 	return w
 }
 
-// SetFillRemaining 让视图占满父布局交给它的全部剩余高度（如有），
-// 或者在关闭后恢复为按内容自适应高度。
-func (v *uiMarkdownView) SetFillRemaining(fill bool) {
-	if v.fillRemaining == fill {
-		return
-	}
-	v.fillRemaining = fill
-	if v.cw == nil {
-		return
-	}
-	if fill {
-		minH := walk.IntFrom96DPI(v.height, v.cw.DPI())
-		_ = v.cw.SetMinMaxSizePixels(walk.Size{Height: minH}, walk.Size{})
-		return
-	}
-	v.fitHeightToContent()
-}
-
 // fitHeightToContent 根据当前宽度重新测量内容高度，并更新视图的最大高度。
 // 最大高度随内容收缩，父布局才能把多余空间让给另一侧（回答或编辑区）。
 func (v *uiMarkdownView) fitHeightToContent() {
-	if !v.autoHeight || v.fillRemaining || v.cw == nil {
+	if !v.autoHeight || v.cw == nil {
 		return
 	}
 	width := v.cw.ClientBoundsPixels().Width
@@ -664,13 +643,12 @@ func (v *uiMarkdownView) fitHeightToContent() {
 	if h < minH {
 		h = minH
 	}
+	if v.cw.MaxSizePixels().Height != h {
+		_ = v.cw.SetMinMaxSizePixels(walk.Size{Height: minH}, walk.Size{Height: h})
+	}
 	if v.onFit != nil {
 		v.onFit(h, minH)
 	}
-	if v.cw.MaxSizePixels().Height == h {
-		return
-	}
-	_ = v.cw.SetMinMaxSizePixels(walk.Size{Height: minH}, walk.Size{Height: h})
 }
 
 func (v *uiMarkdownView) SetText(text string) {

@@ -43,6 +43,10 @@ type uiImageStrip struct {
 	hitIndex []int
 	hover    int
 	gen      int
+	// 嵌在提问 / 回答卡片里时使用卡片的底色与左右内边距，让图片和正文属于同一张卡片。
+	background walk.Color
+	padLeft    int
+	padRight   int
 }
 
 func newUIImageStrip(cache *imageCache, syncFn func(func()), onOpen func(int)) *uiImageStrip {
@@ -167,14 +171,23 @@ func (s *uiImageStrip) paintPixels(canvas *walk.Canvas, bounds walk.Rectangle) e
 	}
 	dpi := canvas.DPI()
 	px := func(v int) int { return walk.IntFrom96DPI(v, dpi) }
-	_ = uiFillRect(canvas, uiColSurface, bounds)
+	bg := s.background
+	if bg == 0 {
+		bg = uiColSurface
+	}
+	_ = uiFillRect(canvas, bg, bounds)
 	const thumb = 60
 	cell := px(thumb)
 	gap := px(8)
 	if cell < 1 {
 		return nil
 	}
-	maxCells := (bounds.Width + gap) / (cell + gap)
+	padL, padR := px(s.padLeft), px(s.padRight)
+	available := bounds.Width - padL - padR
+	if available < cell {
+		available = cell
+	}
+	maxCells := (available + gap) / (cell + gap)
 	if maxCells < 1 {
 		maxCells = 1
 	}
@@ -192,7 +205,7 @@ func (s *uiImageStrip) paintPixels(canvas *walk.Canvas, bounds walk.Rectangle) e
 	}
 	s.hits = s.hits[:0]
 	s.hitIndex = s.hitIndex[:0]
-	x := bounds.X
+	x := bounds.X + padL
 	y := bounds.Y + px(2)
 	for i := 0; i < drawCount; i++ {
 		rect := walk.Rectangle{X: x, Y: y, Width: cell, Height: cell}
