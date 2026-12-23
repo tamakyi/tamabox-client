@@ -717,8 +717,11 @@ func (app *mainApp) buildMainWindow() error {
 						Children: []declarative.Widget{
 							app.header.widget(),
 							declarative.Composite{
-								AssignTo:      &app.pageHost,
-								StretchFactor: 1,
+								AssignTo: &app.pageHost,
+								// 页头是固定高度，页面本体应吃掉全部剩余高度。两者若同为 1，
+								// walk 会把富余高度按比例分给页头（被 MaxSize 截断）和页面，
+								// 导致下方出现一条永远用不上的空白带。
+								StretchFactor: 1000,
 								Background:    uiThemeBgBrush(),
 								Layout:        declarative.VBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, SpacingZero: true},
 								Children: []declarative.Widget{

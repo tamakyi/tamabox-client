@@ -176,9 +176,19 @@ type questionPage struct {
 	model    questionListModel
 	splitter *walk.Splitter
 
+	// 页面容器：专注阅读时隐藏筛选行与列表，让详情占满整页。
+	searchRow   *walk.Composite
+	filterRow   *walk.Composite
+	statsRow    *walk.Composite
+	detailPanel *walk.Composite
+	focusBtn    *walk.PushButton
+	focusMode   bool
+
 	// 详情
 	detailTitle                                                      *walk.Label
 	detailMeta                                                       *walk.Label
+	questionTitle                                                    *walk.Label
+	answerTitle                                                      *walk.Label
 	detailTabs                                                       *uiTabs
 	answerPanel                                                      *walk.Composite
 	followUpPanel                                                    *walk.Composite
@@ -245,10 +255,15 @@ func (q *questionPage) page() declarative.Composite {
 		if q.app != nil && q.app.key != nil {
 			baseURL = q.app.key.Server
 		}
-		q.contentView = newUIMarkdownView(96)
+		q.contentView = newUIMarkdownView(68)
+		q.contentView.SetAutoHeight(true)
+		q.contentView.onFit = q.applyReadingStretch
 		q.contentView.SetBaseURL(baseURL)
-		q.answerView = newUIMarkdownView(104)
+		q.contentView.SetCardStyle(uiColAccentSoft, uiColAccentMark, 10, 14, 12)
+		q.answerView = newUIMarkdownView(76)
+		q.answerView.SetAutoHeight(true)
 		q.answerView.SetBaseURL(baseURL)
+		q.answerView.SetCardStyle(uiColSuccessSoft, uiColSuccessMark, 10, 14, 12)
 		q.followUpPreview = newUIMarkdownView(78)
 		q.followUpPreview.SetBaseURL(baseURL)
 		syncUI := func(fn func()) {
@@ -279,12 +294,17 @@ func (q *questionPage) page() declarative.Composite {
 		q.detailTabs = newUITabs([]string{"回答", "追问", "管理"}, 0, q.setDetailTab)
 	}
 	listWidget := q.table.widget()
+	// 默认把约 60% 的宽度留给提问详情，左侧列表只作为索引。
+	listWidget.StretchFactor = 40
 	listWidget.MinSize = declarative.Size{Width: 360, Height: 320}
 	followWidget := q.followUpsTable.widget()
 	followWidget.MinSize = declarative.Size{Height: 118}
 	followWidget.MaxSize = declarative.Size{Height: 118}
 	contentWidget := q.contentView.widget()
 	answerWidget := q.answerView.widget()
+	// 提问 / 回答正文吃满详情面板的剩余高度：提问略窄、回答略宽。
+	contentWidget.StretchFactor = 45
+	answerWidget.StretchFactor = 1
 	answerWidget.Visible = false
 	followUpPreviewWidget := q.followUpPreview.widget()
 	followUpPreviewWidget.Visible = false
@@ -303,8 +323,9 @@ func (q *questionPage) page() declarative.Composite {
 		Children: []declarative.Widget{
 			// 搜索行：去掉重复的页内刷新按钮，页眉只保留一个刷新动作。
 			declarative.Composite{
-				MaxSize: declarative.Size{Height: 32},
-				Layout:  declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 8},
+				AssignTo: &q.searchRow,
+				MaxSize:  declarative.Size{Height: 32},
+				Layout:   declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 8},
 				Children: []declarative.Widget{
 					declarative.LineEdit{AssignTo: &q.searchEdit, CueBanner: "搜索提问内容，按回车搜索…", StretchFactor: 1, MinSize: declarative.Size{Height: 32}},
 					declarative.PushButton{AssignTo: &q.searchBtn, Text: "搜索", MinSize: declarative.Size{Width: 76, Height: 32}},
@@ -312,8 +333,9 @@ func (q *questionPage) page() declarative.Composite {
 			},
 			// 筛选行：选项文案自带「全部…」，不再重复放行内标签。
 			declarative.Composite{
-				MaxSize: declarative.Size{Height: 30},
-				Layout:  declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 10},
+				AssignTo: &q.filterRow,
+				MaxSize:  declarative.Size{Height: 30},
+				Layout:   declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 10},
 				Children: []declarative.Widget{
 					declarative.ComboBox{AssignTo: &q.statusCombo, Model: []string{"全部状态", "已回答", "未回答"}, CurrentIndex: 0, MinSize: declarative.Size{Width: 112, Height: 30}},
 					declarative.ComboBox{AssignTo: &q.typeCombo, Model: []string{"全部类型", "公开提问", "私密提问"}, CurrentIndex: 0, MinSize: declarative.Size{Width: 112, Height: 30}},
@@ -325,8 +347,9 @@ func (q *questionPage) page() declarative.Composite {
 				},
 			},
 			declarative.Composite{
-				MaxSize: declarative.Size{Height: 28},
-				Layout:  declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 8},
+				AssignTo: &q.statsRow,
+				MaxSize:  declarative.Size{Height: 28},
+				Layout:   declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 8},
 				Children: []declarative.Widget{
 					declarative.Label{AssignTo: &q.statsLabel, Text: "加载中…", Font: uiSmallFont},
 					declarative.HSpacer{},
@@ -338,8 +361,10 @@ func (q *questionPage) page() declarative.Composite {
 				Children: []declarative.Widget{
 					listWidget,
 					declarative.Composite{
-						MinSize:    declarative.Size{Width: 450, Height: 320},
-						Background: uiThemeSurfaceBrush(),
+						AssignTo:      &q.detailPanel,
+						StretchFactor: 60,
+						MinSize:       declarative.Size{Width: 450, Height: 320},
+						Background:    uiThemeSurfaceBrush(),
 						Layout: declarative.VBox{
 							Alignment: declarative.AlignHNearVNear,
 							Margins:   declarative.Margins{Left: 18, Top: 12, Right: 16, Bottom: 10},
@@ -351,6 +376,7 @@ func (q *questionPage) page() declarative.Composite {
 								Children: []declarative.Widget{
 									declarative.Label{AssignTo: &q.detailTitle, Text: "提问详情", Font: uiTitleFont},
 									declarative.HSpacer{},
+									declarative.PushButton{AssignTo: &q.focusBtn, Text: "放大阅读", MinSize: declarative.Size{Width: 92, Height: 28}},
 									declarative.PushButton{AssignTo: &q.nextUnreadBtn, Text: "下一未读", MinSize: declarative.Size{Width: 88, Height: 28}},
 								},
 							},
@@ -359,7 +385,8 @@ func (q *questionPage) page() declarative.Composite {
 							declarative.Composite{
 								Layout: declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 6},
 								Children: []declarative.Widget{
-									declarative.Label{Text: "提问", Font: uiSectionFont},
+									declarative.Label{Text: "▌", Font: uiSectionFont, TextColor: uiColAccent},
+									declarative.Label{AssignTo: &q.questionTitle, Text: "提问", Font: uiSectionFont},
 									declarative.Label{AssignTo: &q.askImagesLabel, Text: "", Font: uiSmallFont},
 									declarative.HSpacer{},
 									declarative.PushButton{AssignTo: &q.openAskImagesBtn, Text: "在浏览器打开", MinSize: declarative.Size{Height: 26}},
@@ -371,12 +398,15 @@ func (q *questionPage) page() declarative.Composite {
 							declarative.Composite{MinSize: declarative.Size{Height: 1}, MaxSize: declarative.Size{Height: 1}, Background: declarative.SolidColorBrush{Color: uiColBorder}},
 							q.detailTabs.widget(),
 							declarative.Composite{
-								AssignTo: &q.answerPanel,
-								Layout:   declarative.VBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 6},
+								AssignTo:      &q.answerPanel,
+								StretchFactor: 55,
+								Layout:        declarative.VBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 6},
 								Children: []declarative.Widget{
 									declarative.Composite{
 										Layout: declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 8},
 										Children: []declarative.Widget{
+											declarative.Label{Text: "▌", Font: uiSectionFont, TextColor: uiColSuccess},
+											declarative.Label{AssignTo: &q.answerTitle, Text: "回答", Font: uiSectionFont},
 											declarative.Label{AssignTo: &q.answerHint, Text: "", Font: uiSmallFont},
 											declarative.Label{AssignTo: &q.answerImagesLabel, Text: "", Font: uiSmallFont},
 											declarative.PushButton{AssignTo: &q.openAnswerImagesBtn, Text: "在浏览器打开", MinSize: declarative.Size{Height: 26}},
@@ -393,7 +423,6 @@ func (q *questionPage) page() declarative.Composite {
 										Background: uiThemeSurfaceBrush(),
 										TextColor:  uiColText,
 										MinSize:    declarative.Size{Height: 86},
-										MaxSize:    declarative.Size{Height: 86},
 									},
 									answerStripWidget,
 									declarative.Composite{
@@ -466,7 +495,6 @@ func (q *questionPage) page() declarative.Composite {
 									declarative.Label{AssignTo: &q.manageHint, Text: "阅读标记、置顶与隐私设置只影响箱主后台。", Font: uiSmallFont},
 								},
 							},
-							declarative.VSpacer{},
 						},
 					},
 				},
@@ -531,6 +559,7 @@ func (q *questionPage) bind() {
 	q.followUpAnswerBtn.Clicked().Attach(q.submitFollowUpAnswer)
 	q.readBtn.Clicked().Attach(q.markRead)
 	q.unreadBtn.Clicked().Attach(q.markUnread)
+	q.focusBtn.Clicked().Attach(func() { q.setFocusMode(!q.focusMode) })
 	q.nextUnreadBtn.Clicked().Attach(q.nextUnread)
 	q.pinBtn.Clicked().Attach(q.togglePin)
 	q.privateBtn.Clicked().Attach(q.togglePrivate)
@@ -539,6 +568,7 @@ func (q *questionPage) bind() {
 	uiStyleButton(q.searchBtn, uiButtonOutline)
 	uiStyleButton(q.resetFilterBtn, uiButtonGhost)
 	uiStyleButton(q.moreBtn, uiButtonGhost)
+	uiStyleButton(q.focusBtn, uiButtonOutline)
 	uiStyleButton(q.editAnswerBtn, uiButtonInk)
 	uiStyleButton(q.answerBtn, uiButtonInk)
 	uiStyleButton(q.cancelAnswerBtn, uiButtonOutline)
@@ -550,6 +580,8 @@ func (q *questionPage) bind() {
 	uiColorLabel(q.statsLabel, uiColMuted)
 	uiColorLabel(q.detailMeta, uiColMuted)
 	uiColorLabel(q.detailTitle, uiColText)
+	uiColorLabel(q.questionTitle, uiColAccentText)
+	uiColorLabel(q.answerTitle, uiColSuccess)
 	uiColorLabel(q.answerHint, uiColSecondary)
 	uiColorLabel(q.followUpsLabel, uiColMuted)
 	uiColorLabel(q.manageHint, uiColMuted)
@@ -600,6 +632,54 @@ func (q *questionPage) setDetailTab(index int) {
 	}
 	if q.detailTabs != nil {
 		q.detailTabs.SetActive(index)
+	}
+}
+
+// setFocusMode 切换「放大阅读」：隐藏筛选区、提问列表和详情标签页，
+// 让当前选中的提问与回答占满整页宽高；退出后恢复列表与筛选条件。
+func (q *questionPage) setFocusMode(on bool) {
+	if on && (q.detail == nil || q.currentID == 0) {
+		return
+	}
+	if q.focusMode == on {
+		return
+	}
+	if on {
+		// 专注阅读只保留提问与回答，先回到「回答」面板。
+		q.setDetailTab(0)
+	}
+	q.focusMode = on
+	if q.app != nil && q.app.win != nil {
+		q.app.win.SetSuspended(true)
+	}
+	if q.searchRow != nil {
+		q.searchRow.SetVisible(!on)
+	}
+	if q.filterRow != nil {
+		q.filterRow.SetVisible(!on)
+	}
+	if q.statsRow != nil {
+		q.statsRow.SetVisible(!on)
+	}
+	if q.table != nil && q.table.cw != nil {
+		q.table.cw.SetVisible(!on)
+	}
+	if q.detailTabs != nil && q.detailTabs.cw != nil {
+		q.detailTabs.cw.SetVisible(!on)
+	}
+	if q.focusBtn != nil {
+		if on {
+			_ = q.focusBtn.SetText("返回列表")
+		} else {
+			_ = q.focusBtn.SetText("放大阅读")
+		}
+		q.focusBtn.SetEnabled(q.detail != nil)
+	}
+	if q.app != nil && q.app.win != nil {
+		q.app.win.SetSuspended(false)
+	}
+	if !on && q.table != nil && q.table.cw != nil {
+		_ = q.table.cw.SetFocus()
 	}
 }
 
@@ -659,13 +739,13 @@ func (q *questionPage) refreshAnswerPanel() {
 	}
 	switch {
 	case !hasDetail:
-		_ = q.answerHint.SetText("选择一条提问后，在这里查看或撰写回答。")
+		_ = q.answerHint.SetText("选择一条提问后查看或撰写回答。")
 	case composing:
-		_ = q.answerHint.SetText("编辑回答")
+		_ = q.answerHint.SetText("正在编辑")
 	case answered:
-		_ = q.answerHint.SetText("已发布的回答")
+		_ = q.answerHint.SetText("已发布")
 	default:
-		_ = q.answerHint.SetText("这条提问还没有回答。")
+		_ = q.answerHint.SetText("还没有回答")
 	}
 	if hasDetail && len(d.AnswerImages) > 0 {
 		_ = q.answerImagesLabel.SetText(fmt.Sprintf("回答图片 %d 张", len(d.AnswerImages)))
@@ -674,6 +754,54 @@ func (q *questionPage) refreshAnswerPanel() {
 	} else {
 		_ = q.answerImagesLabel.SetText("")
 		q.openAnswerImagesBtn.SetVisible(false)
+	}
+	q.refreshReadingSizing()
+}
+
+// refreshReadingSizing 决定提问正文是占满剩余空间（还没有回答、也没有在写回答），
+// 还是收缩到内容高度、把剩余高度让给回答区。
+func (q *questionPage) refreshReadingSizing() {
+	if q.contentView == nil || q.contentView.cw == nil {
+		return
+	}
+	fill := q.detail != nil && !q.detail.IsAnswered && !q.answerComposing
+	q.contentView.SetFillRemaining(fill)
+}
+
+// applyReadingStretch 在内容高度测量完成后调整「提问 / 回答」的布局权重：
+// 提问内容很短、用不到多余高度时，把几乎全部剩余高度让给回答区，
+// 避免 walk 把富余高度按权重分给用不到它的提问正文后凭空浪费掉。
+func (q *questionPage) applyReadingStretch(height, minHeight int) {
+	if q.detail == nil || (!q.detail.IsAnswered && !q.answerComposing) {
+		return
+	}
+	contentFactor, answerFactor := 45, 55
+	if height <= minHeight {
+		contentFactor, answerFactor = 1, 1000
+	}
+	q.setReadingStretch(contentFactor, answerFactor)
+}
+
+func (q *questionPage) setReadingStretch(contentFactor, answerFactor int) {
+	set := func(w walk.Widget, factor int) {
+		if w == nil {
+			return
+		}
+		parent := w.Parent()
+		if parent == nil {
+			return
+		}
+		if l, ok := parent.Layout().(interface {
+			SetStretchFactor(walk.Widget, int) error
+		}); ok {
+			_ = l.SetStretchFactor(w, factor)
+		}
+	}
+	if q.contentView != nil && q.contentView.cw != nil {
+		set(q.contentView.cw, contentFactor)
+	}
+	if q.answerPanel != nil {
+		set(q.answerPanel, answerFactor)
 	}
 }
 
@@ -1163,6 +1291,9 @@ func (q *questionPage) setDetailControlsEnabled(on bool) {
 	q.readBtn.SetEnabled(on)
 	q.unreadBtn.SetEnabled(on)
 	q.nextUnreadBtn.SetEnabled(on)
+	if q.focusBtn != nil {
+		q.focusBtn.SetEnabled(on)
+	}
 	q.pinBtn.SetEnabled(on)
 	q.privateBtn.SetEnabled(on)
 	q.deleteBtn.SetEnabled(on)
@@ -1202,6 +1333,7 @@ func (q *questionPage) clearDetail(msg string) {
 	q.updateDetailTabs()
 	q.setDetailTab(0)
 	q.setDetailControlsEnabled(false)
+	q.setFocusMode(false)
 }
 
 func (q *questionPage) clearImage() {

@@ -562,21 +562,115 @@ type uiMarkdownView struct {
 	wheelBound bool
 	height     int
 	hAlignLeft int
+	// autoHeight 为 true 时：最小高度为创建时传入的高度，最大高度跟随
+	// 当前宽度下内容实际需要的高度。父布局按内容分配空间，短内容不会
+	// 留下一大片空白，长内容仍可在视图内滚动。
+	autoHeight bool
+	// fillRemaining 为 true 时取消最大高度，由父布局把剩余空间全部交给它。
+	// 用于「还没有回答」的提问正文：此时没有回答区来承接剩余高度。
+	fillRemaining bool
+	// onFit 在自适应高度测量完成后回调，供页面按内容是否需要额外空间调整布局权重。
+	onFit func(height, minHeight int)
+	// 卡片外观：背景、描边、圆角与内边距（内边距为 96 DPI 下的像素）。
+	// 默认全为零，保持原来的白底无内边距样式。
+	cardColor  walk.Color
+	cardBorder walk.Color
+	cardRadius int
+	padLeft    int
+	padRight   int
+	padTop     int
+	padBottom  int
 }
 
 func newUIMarkdownView(height int) *uiMarkdownView {
 	return &uiMarkdownView{height: height, dirty: true}
 }
 
+func (v *uiMarkdownView) SetAutoHeight(on bool) {
+	v.autoHeight = on
+	if on {
+		v.fitHeightToContent()
+	}
+}
+
+// SetCardStyle 让视图以圆角卡片方式绘制，并给正文四周留出内边距。
+// 必须在 widget() 之前调用；背景与描边同时作用于滚动区域。
+func (v *uiMarkdownView) SetCardStyle(background, border walk.Color, radius, padX, padY int) {
+	v.cardColor = background
+	v.cardBorder = border
+	v.cardRadius = radius
+	v.padLeft, v.padRight = padX, padX
+	v.padTop, v.padBottom = padY, padY
+	v.layout = nil
+	v.dirty = true
+}
+
 func (v *uiMarkdownView) widget() declarative.CustomWidget {
-	return declarative.CustomWidget{
+	w := declarative.CustomWidget{
 		AssignTo:            &v.cw,
 		MinSize:             declarative.Size{Height: v.height},
-		MaxSize:             declarative.Size{Height: v.height},
 		InvalidatesOnResize: true,
 		PaintPixels:         v.paintPixels,
 		OnMouseDown:         v.onMouseDown,
 	}
+	if v.autoHeight || v.fillRemaining {
+		w.OnSizeChanged = func() { v.fitHeightToContent() }
+	} else {
+		w.MaxSize = declarative.Size{Height: v.height}
+	}
+	return w
+}
+
+// SetFillRemaining 让视图占满父布局交给它的全部剩余高度（如有），
+// 或者在关闭后恢复为按内容自适应高度。
+func (v *uiMarkdownView) SetFillRemaining(fill bool) {
+	if v.fillRemaining == fill {
+		return
+	}
+	v.fillRemaining = fill
+	if v.cw == nil {
+		return
+	}
+	if fill {
+		minH := walk.IntFrom96DPI(v.height, v.cw.DPI())
+		_ = v.cw.SetMinMaxSizePixels(walk.Size{Height: minH}, walk.Size{})
+		return
+	}
+	v.fitHeightToContent()
+}
+
+// fitHeightToContent 根据当前宽度重新测量内容高度，并更新视图的最大高度。
+// 最大高度随内容收缩，父布局才能把多余空间让给另一侧（回答或编辑区）。
+func (v *uiMarkdownView) fitHeightToContent() {
+	if !v.autoHeight || v.fillRemaining || v.cw == nil {
+		return
+	}
+	width := v.cw.ClientBoundsPixels().Width
+	if width <= 0 {
+		return
+	}
+	initUIThemeFonts()
+	canvas, err := v.cw.CreateCanvas()
+	if err != nil {
+		return
+	}
+	v.ensureLayout(canvas, width)
+	canvas.Dispose()
+	if v.layout == nil {
+		return
+	}
+	h := v.layout.Height
+	minH := walk.IntFrom96DPI(v.height, v.cw.DPI())
+	if h < minH {
+		h = minH
+	}
+	if v.onFit != nil {
+		v.onFit(h, minH)
+	}
+	if v.cw.MaxSizePixels().Height == h {
+		return
+	}
+	_ = v.cw.SetMinMaxSizePixels(walk.Size{Height: minH}, walk.Size{Height: h})
 }
 
 func (v *uiMarkdownView) SetText(text string) {
@@ -590,6 +684,7 @@ func (v *uiMarkdownView) SetText(text string) {
 		v.bindWheel()
 		_ = v.cw.Invalidate()
 	}
+	v.fitHeightToContent()
 }
 
 func (v *uiMarkdownView) SetBaseURL(base string) {
@@ -654,7 +749,20 @@ func (v *uiMarkdownView) onMouseDown(x, y int, button walk.MouseButton) {
 
 func (v *uiMarkdownView) paintPixels(canvas *walk.Canvas, bounds walk.Rectangle) error {
 	initUIThemeFonts()
-	_ = uiFillRect(canvas, uiColSurface, bounds)
+	bg := v.cardColor
+	if bg == 0 {
+		bg = uiColSurface
+	}
+	dpi := canvas.DPI()
+	px := func(n int) int { return walk.IntFrom96DPI(n, dpi) }
+	if v.cardRadius > 0 {
+		_ = uiFillRoundRect(canvas, bg, bounds, px(v.cardRadius))
+		if v.cardBorder != 0 {
+			_ = uiStrokeRoundRect(canvas, v.cardBorder, walk.Rectangle{X: bounds.X, Y: bounds.Y, Width: bounds.Width - 1, Height: bounds.Height - 1}, px(v.cardRadius))
+		}
+	} else {
+		_ = uiFillRect(canvas, bg, bounds)
+	}
 	if v.cw == nil {
 		return nil
 	}
@@ -664,9 +772,6 @@ func (v *uiMarkdownView) paintPixels(canvas *walk.Canvas, bounds walk.Rectangle)
 	}
 	v.maxScroll = v.layout.Height - bounds.Height
 	v.clampScroll()
-	dpi := canvas.DPI()
-	px := func(n int) int { return walk.IntFrom96DPI(n, dpi) }
-
 	for _, box := range v.layout.Boxes {
 		r := box.Rect
 		r.Y += bounds.Y - v.scroll
@@ -687,7 +792,7 @@ func (v *uiMarkdownView) paintPixels(canvas *walk.Canvas, bounds walk.Rectangle)
 			continue
 		}
 		if line.Rule {
-			_ = uiDrawLine(canvas, uiColBorder, bounds.X+line.X, y+line.H/2, bounds.X+bounds.Width-px(18), y+line.H/2)
+			_ = uiDrawLine(canvas, uiColBorder, bounds.X+line.X, y+line.H/2, bounds.X+bounds.Width-px(18)-px(v.padRight), y+line.H/2)
 			continue
 		}
 		x := bounds.X + line.X
@@ -737,7 +842,9 @@ func (v *uiMarkdownView) ensureLayout(canvas *walk.Canvas, width int) {
 	if !v.dirty && v.layout != nil && v.layout.Width == width && v.layout.DPI == dpi {
 		return
 	}
-	v.layout = layoutMarkdown(canvas, width, dpi, v.blocks)
+	v.layout = layoutMarkdown(canvas, width, dpi, v.blocks,
+		walk.IntFrom96DPI(v.padLeft, dpi), walk.IntFrom96DPI(v.padTop, dpi),
+		walk.IntFrom96DPI(v.padRight, dpi), walk.IntFrom96DPI(v.padBottom, dpi))
 	v.dirty = false
 }
 
@@ -986,12 +1093,12 @@ func mdShiftLines(lines []mdDrawLine, y int) {
 	}
 }
 
-func layoutMarkdown(canvas *walk.Canvas, width, dpi int, blocks []mdBlock) *mdLayout {
+func layoutMarkdown(canvas *walk.Canvas, width, dpi int, blocks []mdBlock, padLeft, padTop, padRight, padBottom int) *mdLayout {
 	px := func(v int) int { return walk.IntFrom96DPI(v, dpi) }
 	l := &mdLayout{Width: width, DPI: dpi}
-	left := 0
-	right := width - px(10)
-	y := 0
+	left := padLeft
+	right := width - px(10) - padRight
+	y := padTop
 	appendLinks := func(lines []mdDrawLine) {
 		for _, line := range lines {
 			x := line.X
@@ -1007,7 +1114,7 @@ func layoutMarkdown(canvas *walk.Canvas, width, dpi int, blocks []mdBlock) *mdLa
 		switch b.Kind {
 		case mdHeading:
 			lineH := px(mdHeadingHeight(b.Level))
-			if y > 0 {
+			if y > padTop {
 				y += px(5)
 			}
 			lines := mdWrapInline(canvas, b.Runs, mdWrapParams{firstX: left + b.Indent*px(18), nextX: left + b.Indent*px(18), right: right,
@@ -1125,7 +1232,7 @@ func layoutMarkdown(canvas *walk.Canvas, width, dpi int, blocks []mdBlock) *mdLa
 		// 连续列表项之间留白已由上面的逻辑处理。
 		_ = i
 	}
-	l.Height = y
+	l.Height = y + padBottom
 	if l.Height < 0 {
 		l.Height = 0
 	}

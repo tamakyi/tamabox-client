@@ -28,6 +28,7 @@ var (
 	uiColAccentText   = walk.RGB(25, 91, 153)   // 浅底上的主色文字，保持 AA 对比度
 	uiColAccentSoft   = walk.RGB(233, 242, 252) // 主色浅底
 	uiColAccentMark   = walk.RGB(204, 226, 249)
+	uiColSuccessMark  = walk.RGB(190, 224, 203) // 回答卡片的浅绿描边
 	uiColHover        = walk.RGB(241, 243, 246)
 	uiColInk          = walk.RGB(31, 35, 41)
 	uiColInkHover     = walk.RGB(64, 69, 77)
