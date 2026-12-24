@@ -45,7 +45,7 @@ func newClientAPI(key *keyFile) *clientAPI {
 	return &clientAPI{
 		server: strings.TrimRight(strings.TrimSpace(key.Server), "/"),
 		token:  strings.TrimSpace(key.Token),
-		hc:     &http.Client{Timeout: 20 * time.Second},
+		hc:     &http.Client{Timeout: 20 * time.Second, Transport: clientTransport},
 	}
 }
 

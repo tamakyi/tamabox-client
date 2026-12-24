@@ -15,7 +15,8 @@ import (
 
 // 托盘与系统通知使用原生 Win32 API（Shell_NotifyIconW + 窗口子类化），不引入额外的托盘依赖。
 // 主窗口创建后接管 WndProc：
-//   - 点击关闭按钮 / 最小化按钮 → 隐藏到托盘，不退出进程
+//   - 点击最小化按钮 → 由系统正常最小化到任务栏
+//   - 点击关闭按钮 → 交给 onClose 处理（询问最小化到任务栏或关闭程序，可记住选择）
 //   - 托盘左键单击 / 双击 → 恢复并前台显示主窗口
 //   - 托盘右键 → 显示主窗口 / 隐藏到托盘 / 管理站点 / 添加站点 / 退出
 //   - Shell_NotifyIconW(NIF_INFO) 用于托盘气泡系统通知
@@ -33,9 +34,14 @@ const (
 	iconSmall = 0
 	iconBig   = 1
 
-	swHide    = 0
-	swShow    = 5
-	swRestore = 9
+	swHide     = 0
+	swShow     = 5
+	swMinimize = 6
+	swRestore  = 9
+
+	swpNoSize     = 0x0001
+	swpNoMove     = 0x0002
+	swpShowWindow = 0x0040
 
 	smCxIcon    = 11
 	smCxSmIcon  = 49
@@ -72,6 +78,7 @@ const (
 	menuNotifyOpen   = 7
 	menuNotifyRead   = 8
 	menuNotifySnooze = 9
+	menuAddShortcut  = 10
 )
 
 var (
@@ -97,6 +104,12 @@ var (
 	procFindWindowW              = modTrayUser32.NewProc("FindWindowW")
 	procPostMessageW             = modTrayUser32.NewProc("PostMessageW")
 	procGetSystemMetrics         = modTrayUser32.NewProc("GetSystemMetrics")
+	procGetForegroundWindow      = modTrayUser32.NewProc("GetForegroundWindow")
+	procGetWindowThreadProcessID = modTrayUser32.NewProc("GetWindowThreadProcessId")
+	procAttachThreadInput        = modTrayUser32.NewProc("AttachThreadInput")
+	procBringWindowToTop         = modTrayUser32.NewProc("BringWindowToTop")
+	procSetWindowPos             = modTrayUser32.NewProc("SetWindowPos")
+	procGetCurrentThreadId       = syscall.NewLazyDLL("kernel32.dll").NewProc("GetCurrentThreadId")
 )
 
 // notifyIconData 对应 64 位 Windows 下的 NOTIFYICONDATAW（976 字节）。
@@ -146,6 +159,14 @@ type trayController struct {
 	onNotifyOpen   func()
 	onNotifyRead   func()
 	onNotifySnooze func()
+	onAddShortcut  func()
+}
+
+// SetShortcutAction 设置托盘菜单「添加快捷方式到桌面」的回调。
+func (t *trayController) SetShortcutAction(add func()) {
+	t.mu.Lock()
+	t.onAddShortcut = add
+	t.mu.Unlock()
 }
 
 // SetNotificationActions 交给系统托盘菜单的三个提问通知快捷操作。回调在
@@ -287,7 +308,9 @@ func setWindowLongPtr(hwnd uintptr, index uintptr, value uintptr) uintptr {
 	return r
 }
 
-func showWindowForeground(hwnd uintptr) {
+// bringWindowToForeground 恢复并置前窗口；通过 AttachThreadInput 绕过 Windows 前台锁，
+// 保证从托盘或后台 goroutine 弹出的窗口直接出现在最前面。
+func bringWindowToForeground(hwnd uintptr) {
 	if hwnd == 0 {
 		return
 	}
@@ -296,7 +319,30 @@ func showWindowForeground(hwnd uintptr) {
 	} else {
 		procShowWindow.Call(hwnd, swShow)
 	}
+	curThread, _, _ := procGetCurrentThreadId.Call()
+	fg, _, _ := procGetForegroundWindow.Call()
+	var fgThread uintptr
+	if fg != 0 {
+		fgThread, _, _ = procGetWindowThreadProcessID.Call(fg, 0)
+	}
+	attached := false
+	if fgThread != 0 && fgThread != curThread {
+		if r, _, _ := procAttachThreadInput.Call(curThread, fgThread, 1); r != 0 {
+			attached = true
+		}
+	}
+	flags := uintptr(swpNoSize | swpNoMove | swpShowWindow)
+	procSetWindowPos.Call(hwnd, ^uintptr(0), 0, 0, 0, 0, flags) // HWND_TOPMOST
+	procSetWindowPos.Call(hwnd, ^uintptr(1), 0, 0, 0, 0, flags) // HWND_NOTOPMOST
+	procBringWindowToTop.Call(hwnd)
 	procSetForegroundWindow.Call(hwnd)
+	if attached {
+		procAttachThreadInput.Call(curThread, fgThread, 0)
+	}
+}
+
+func showWindowForeground(hwnd uintptr) {
+	bringWindowToForeground(hwnd)
 }
 
 func appendMenuString(hmenu uintptr, flags uintptr, id uintptr, text string) {
@@ -307,7 +353,7 @@ func appendMenuString(hmenu uintptr, flags uintptr, id uintptr, text string) {
 	procAppendMenuW.Call(hmenu, flags, id, uintptr(unsafe.Pointer(p)))
 }
 
-// StartDesktopTray 创建托盘图标并接管主窗口 WndProc（关闭/最小化改为隐藏到托盘）。
+// StartDesktopTray 创建托盘图标并接管主窗口 WndProc（关闭动作交给 onClose 处理）。
 func StartDesktopTray(hwnd uintptr, localBase string, navigate func(string), quit func(), onClose func(), checkUpdate func()) (trayHandle, error) {
 	if hwnd == 0 {
 		return nil, errors.New("窗口句柄无效")
@@ -482,10 +528,11 @@ func (t *trayController) showMenu() {
 	procAppendMenuW.Call(hmenu, mfSeparator, 0, 0)
 	appendMenuString(hmenu, mfString, menuProfiles, "管理站点 / 切换站点")
 	appendMenuString(hmenu, mfString, menuImport, "添加站点")
+	appendMenuString(hmenu, mfString, menuAddShortcut, "添加快捷方式到桌面")
 	procAppendMenuW.Call(hmenu, mfSeparator, 0, 0)
 	appendMenuString(hmenu, mfString, menuCheckUpdate, "检查更新")
 	t.mu.Lock()
-	onNotifyOpen, onNotifyRead, onNotifySnooze := t.onNotifyOpen, t.onNotifyRead, t.onNotifySnooze
+	onNotifyOpen, onNotifyRead, onNotifySnooze, onAddShortcut := t.onNotifyOpen, t.onNotifyRead, t.onNotifySnooze, t.onAddShortcut
 	t.mu.Unlock()
 	if onNotifyOpen != nil || onNotifyRead != nil || onNotifySnooze != nil {
 		procAppendMenuW.Call(hmenu, mfSeparator, 0, 0)
@@ -529,6 +576,10 @@ func (t *trayController) showMenu() {
 		showWindowForeground(t.hwnd)
 		if t.navigate != nil {
 			t.navigate(t.localBase + "import")
+		}
+	case menuAddShortcut:
+		if onAddShortcut != nil {
+			onAddShortcut()
 		}
 	case menuCheckUpdate:
 		if t.onCheckUpdate != nil {
@@ -575,15 +626,9 @@ func mainWindowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 				if t.onClose != nil {
 					t.onClose()
 				}
-				t.hideToTray()
 				return 0
 			}
 			// 允许关闭：继续交给 walk 的窗口过程完成 Dispose/销毁。
-		case wmSysCommand:
-			if wParam&0xFFF0 == scMinimize {
-				t.hideToTray()
-				return 0
-			}
 		case wmDestroy:
 			t.Close()
 		}

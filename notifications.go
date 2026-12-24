@@ -33,7 +33,7 @@ var errClientKeyInvalid = errors.New("客户端密钥已失效或已撤销")
 // 仅用 ResponseHeaderTimeout 限制握手阶段，读取阶段由 context 取消控制。
 var sseHTTP = &http.Client{
 	Transport: func() *http.Transport {
-		t := http.DefaultTransport.(*http.Transport).Clone()
+		t := clientTransport.Clone()
 		t.ResponseHeaderTimeout = 15 * time.Second
 		return t
 	}(),

@@ -233,9 +233,15 @@ type questionPage struct {
 	currentID  uint
 	detail     *clientQuestionDetail
 
-	pendingOpenID uint
-	listSeq       int
-	detailSeq     int
+	pendingOpenID      uint
+	listSeq            int
+	detailSeq          int
+	listKey            clientQuestionListFilter
+	listCancel         context.CancelFunc
+	detailCancel       context.CancelFunc
+	listLoading        bool
+	detailLoading      bool
+	suppressFilterLoad bool
 
 	suppressSelect     bool
 	suppressFollowUp   bool
@@ -533,15 +539,21 @@ func (q *questionPage) page() declarative.Composite {
 }
 
 func (q *questionPage) bind() {
+	onFilter := func() {
+		if q.suppressFilterLoad {
+			return
+		}
+		q.loadFirstPage()
+	}
 	q.table.CurrentIndexChanged().Attach(q.onSelectRow)
-	q.searchBtn.Clicked().Attach(q.loadFirstPage)
-	q.searchEdit.EditingFinished().Attach(q.loadFirstPage)
+	q.searchBtn.Clicked().Attach(onFilter)
+	q.searchEdit.EditingFinished().Attach(onFilter)
 	q.moreBtn.Clicked().Attach(q.loadMore)
-	q.statusCombo.CurrentIndexChanged().Attach(q.loadFirstPage)
-	q.typeCombo.CurrentIndexChanged().Attach(q.loadFirstPage)
-	q.readCombo.CurrentIndexChanged().Attach(q.loadFirstPage)
-	q.sortCombo.CurrentIndexChanged().Attach(q.loadFirstPage)
-	q.reportedCheck.Clicked().Attach(q.loadFirstPage)
+	q.statusCombo.CurrentIndexChanged().Attach(onFilter)
+	q.typeCombo.CurrentIndexChanged().Attach(onFilter)
+	q.readCombo.CurrentIndexChanged().Attach(onFilter)
+	q.sortCombo.CurrentIndexChanged().Attach(onFilter)
+	q.reportedCheck.Clicked().Attach(onFilter)
 	q.resetFilterBtn.Clicked().Attach(q.resetFilters)
 
 	q.chooseImageBtn.Clicked().Attach(q.chooseImage)
@@ -1087,6 +1099,7 @@ func comboIndexValue(cb *walk.ComboBox, values []string) string {
 }
 
 func (q *questionPage) resetFilters() {
+	q.suppressFilterLoad = true
 	if q.statusCombo != nil {
 		q.statusCombo.SetCurrentIndex(0)
 	}
@@ -1105,6 +1118,7 @@ func (q *questionPage) resetFilters() {
 	if q.searchEdit != nil {
 		_ = q.searchEdit.SetText("")
 	}
+	q.suppressFilterLoad = false
 	q.loadFirstPage()
 }
 
@@ -1139,18 +1153,29 @@ func (q *questionPage) loadFirstPage() {
 	if q.app == nil || q.app.closed.Load() {
 		return
 	}
+	filter := q.currentFilter()
+	if q.listLoading && q.listKey == filter {
+		return
+	}
+	if q.listCancel != nil {
+		q.listCancel()
+	}
 	q.listSeq++
 	seq := q.listSeq
-	filter := q.currentFilter()
+	q.listLoading = true
+	q.listKey = filter
 	q.app.setStatus("正在加载提问列表…")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	q.listCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		resp, err := q.app.api.ListQuestions(ctx, filter)
 		q.app.runOnUI(func() {
 			if q.app.closed.Load() || seq != q.listSeq {
 				return
 			}
+			q.listLoading = false
+			q.listCancel = nil
 			if err != nil {
 				if errors.Is(err, errClientKeyInvalid) {
 					q.app.handleKeyInvalid()
@@ -1181,23 +1206,31 @@ func (q *questionPage) loadFirstPage() {
 }
 
 func (q *questionPage) loadMore() {
-	if q.app == nil || q.app.closed.Load() || !q.hasMore || q.nextCursor == "" {
+	if q.app == nil || q.app.closed.Load() || !q.hasMore || q.nextCursor == "" || q.listLoading {
 		return
+	}
+	if q.listCancel != nil {
+		q.listCancel()
 	}
 	q.listSeq++
 	seq := q.listSeq
 	filter := q.currentFilter()
 	filter.Cursor = q.nextCursor
+	q.listLoading = true
+	q.listKey = filter
 	q.moreBtn.SetEnabled(false)
 	q.app.setStatus("正在加载更多提问…")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	q.listCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		resp, err := q.app.api.ListQuestions(ctx, filter)
 		q.app.runOnUI(func() {
 			if q.app.closed.Load() || seq != q.listSeq {
 				return
 			}
+			q.listLoading = false
+			q.listCancel = nil
 			if err != nil {
 				q.moreBtn.SetEnabled(true)
 				if errors.Is(err, errClientKeyInvalid) {
@@ -1249,6 +1282,15 @@ func (q *questionPage) onSelectRow() {
 }
 
 func (q *questionPage) openQuestion(id uint) {
+	if q.loaded {
+		for _, it := range q.items {
+			if it.ID == id {
+				q.pendingOpenID = 0
+				q.openQuestionNow(id)
+				return
+			}
+		}
+	}
 	q.pendingOpenID = id
 	q.loadFirstPage()
 }
@@ -1262,10 +1304,17 @@ func (q *questionPage) loadDetail(id uint) {
 	if q.app == nil || q.app.closed.Load() {
 		return
 	}
+	if q.detailLoading && q.currentID == id {
+		return
+	}
 	q.flushAnswerDraft()
 	q.flushFollowUpDraft()
+	if q.detailCancel != nil {
+		q.detailCancel()
+	}
 	q.detailSeq++
 	seq := q.detailSeq
+	q.detailLoading = true
 	q.currentID = id
 	q.answerComposing = false
 	q.setDetailTab(0)
@@ -1274,14 +1323,17 @@ func (q *questionPage) loadDetail(id uint) {
 	}
 	_ = q.detailMeta.SetText("正在加载详情…")
 	q.app.setStatus("正在加载提问详情…")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	q.detailCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		d, err := q.app.api.GetQuestion(ctx, id)
 		q.app.runOnUI(func() {
 			if q.app.closed.Load() || seq != q.detailSeq {
 				return
 			}
+			q.detailLoading = false
+			q.detailCancel = nil
 			if err != nil {
 				if errors.Is(err, errClientKeyInvalid) {
 					q.app.handleKeyInvalid()
@@ -1397,7 +1449,12 @@ func (q *questionPage) setDetailControlsEnabled(on bool) {
 func (q *questionPage) clearDetail(msg string) {
 	q.flushAnswerDraft()
 	q.flushFollowUpDraft()
+	if q.detailCancel != nil {
+		q.detailCancel()
+		q.detailCancel = nil
+	}
 	q.detailSeq++
+	q.detailLoading = false
 	q.detail = nil
 	q.currentID = 0
 	q.answerComposing = false

@@ -32,6 +32,8 @@ const (
 
 var errDownloadSlow = errors.New("download too slow")
 
+var errDownloadBothSlow = errors.New("直连与加速镜像下载均较慢")
+
 // updateDownloadMirrors 内置的 GitHub 下载加速镜像前缀（把原始 Release 地址拼在前缀后）。
 // 直连下载过慢或失败时按顺序尝试；可通过编辑此列表增删，镜像均需配合 SHA-256 校验。
 var updateDownloadMirrors = []string{
@@ -57,6 +59,7 @@ type updateSnapshot struct {
 	MirrorUsed       bool   `json:"mirror_used"`
 	ChecksumVerified bool   `json:"checksum_verified"`
 	SlowWarning      bool   `json:"slow_warning"`
+	ReleaseURL       string `json:"release_url,omitempty"`
 	Message          string `json:"message"`
 	Error            string `json:"error,omitempty"`
 }
@@ -268,6 +271,17 @@ func (s *updateService) fail(gen int, message string) {
 		st.Error = message
 		st.Message = "下载失败"
 		st.Speed = 0
+		st.ReleaseURL = ""
+	})
+}
+
+func (s *updateService) failDownload(gen int, message string) {
+	s.updateState(gen, func(st *updateSnapshot) {
+		st.State = updateStateError
+		st.Error = message
+		st.Message = "下载失败"
+		st.Speed = 0
+		st.ReleaseURL = githubClientReleaseURL
 	})
 }
 
@@ -293,7 +307,7 @@ func (s *updateService) run(ctx context.Context, gen int, spec updateSpec) {
 		if ctx.Err() != nil {
 			s.fail(gen, "下载已取消")
 		} else {
-			s.fail(gen, friendlyDownloadError(err))
+			s.failDownload(gen, friendlyDownloadError(err))
 		}
 		return
 	}
@@ -386,9 +400,10 @@ func (s *updateService) downloadWithFallback(ctx context.Context, gen int, spec 
 	if len(s.mirrors) == 0 {
 		return nil, directErr
 	}
-	slow := errors.Is(directErr, errDownloadSlow)
+	directSlow := errors.Is(directErr, errDownloadSlow)
 	lastErr := directErr
-	for _, prefix := range s.mirrors {
+	mirrorSlow := false
+	for i, prefix := range s.mirrors {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -402,29 +417,37 @@ func (s *updateService) downloadWithFallback(ctx context.Context, gen int, spec 
 			st.Downloaded = 0
 			st.Percent = -1
 			st.Speed = 0
-			if slow {
+			st.SlowWarning = false
+			switch {
+			case i > 0:
+				st.Message = "当前镜像较慢或不可用，正在尝试下一个加速镜像…"
+			case directSlow:
 				st.Message = "检测到直连下载较慢，正在使用国内镜像重试…"
-			} else {
+			default:
 				st.Message = "直连失败，正在使用国内镜像重试…"
 			}
 		})
 		_ = os.Remove(dest)
-		out2, err2 := s.attempt(ctx, gen, spec, dest, mirrored, false)
+		out2, err2 := s.attempt(ctx, gen, spec, dest, mirrored, true)
 		if err2 == nil {
 			return out2, nil
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if errors.Is(err2, errDownloadSlow) {
+			mirrorSlow = true
+		}
 		lastErr = err2
 	}
-	if slow {
-		s.updateState(gen, func(st *updateSnapshot) {
-			st.State = updateStateDownloading
-			st.Message = "加速镜像暂不可用，已回退直连继续下载…"
-		})
-		_ = os.Remove(dest)
-		return s.attempt(ctx, gen, spec, dest, spec.DownloadURL, false)
+	if directSlow && mirrorSlow {
+		return nil, errDownloadBothSlow
+	}
+	if directSlow {
+		return nil, errors.New("直连下载较慢且加速镜像均不可用")
+	}
+	if mirrorSlow {
+		return nil, errors.New("直连不可用且加速镜像下载较慢")
 	}
 	return nil, lastErr
 }
@@ -442,6 +465,7 @@ func (s *updateService) attempt(ctx context.Context, gen int, spec updateSpec, d
 		ForceAttemptHTTP2:     true,
 		DisableCompression:    true,
 	}
+	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport}
 
 	req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, sourceURL, nil)
@@ -539,6 +563,7 @@ func (s *updateService) attempt(ctx context.Context, gen int, spec updateSpec, d
 
 	buf := make([]byte, 32*1024)
 	var readErr error
+	var lastEmit time.Time
 	for {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
@@ -557,7 +582,12 @@ func (s *updateService) attempt(ctx context.Context, gen int, spec updateSpec, d
 			}
 			atomic.StoreInt64(&downloaded, downloaded)
 			atomic.StoreInt64(&lastByteNano, time.Now().UnixNano())
-			elapsed := time.Since(start).Seconds()
+			now := time.Now()
+			if !lastEmit.IsZero() && now.Sub(lastEmit) < 100*time.Millisecond && (total < 0 || downloaded < total) {
+				continue
+			}
+			lastEmit = now
+			elapsed := now.Sub(start).Seconds()
 			speed := int64(0)
 			if elapsed > 0 {
 				speed = int64(float64(downloaded) / elapsed)
@@ -611,8 +641,11 @@ func friendlyDownloadError(err error) string {
 	if err == nil {
 		return ""
 	}
+	if errors.Is(err, errDownloadBothSlow) {
+		return "直连与加速镜像下载均较慢，请点击下方链接到 GitHub Releases 手动下载更新"
+	}
 	if errors.Is(err, errDownloadSlow) {
-		return "下载速度过慢"
+		return "下载速度过慢，请点击下方链接到 GitHub Releases 手动下载更新"
 	}
 	msg := err.Error()
 	if msg == "" {

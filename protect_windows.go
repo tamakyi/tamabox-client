@@ -18,14 +18,25 @@ type dataBlob struct {
 }
 
 var (
-	modCrypt32               = syscall.NewLazyDLL("crypt32.dll")
-	procCryptProtectData     = modCrypt32.NewProc("CryptProtectData")
-	procCryptUnprotectData   = modCrypt32.NewProc("CryptUnprotectData")
-	procKernel32LocalFree    = syscall.NewLazyDLL("kernel32.dll").NewProc("LocalFree")
-	procShell32ShellExecuteW = syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW")
-	procUser32MessageBoxW    = syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW")
-	procKernel32CreateMutex  = syscall.NewLazyDLL("kernel32.dll").NewProc("CreateMutexW")
-	procKernel32CloseHandle  = syscall.NewLazyDLL("kernel32.dll").NewProc("CloseHandle")
+	modCrypt32                = syscall.NewLazyDLL("crypt32.dll")
+	procCryptProtectData      = modCrypt32.NewProc("CryptProtectData")
+	procCryptUnprotectData    = modCrypt32.NewProc("CryptUnprotectData")
+	procKernel32LocalFree     = syscall.NewLazyDLL("kernel32.dll").NewProc("LocalFree")
+	procShell32ShellExecuteW  = syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW")
+	procUser32MessageBoxW     = syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW")
+	procUser32IsWindowVisible = syscall.NewLazyDLL("user32.dll").NewProc("IsWindowVisible")
+	procKernel32CreateMutex   = syscall.NewLazyDLL("kernel32.dll").NewProc("CreateMutexW")
+	procKernel32CloseHandle   = syscall.NewLazyDLL("kernel32.dll").NewProc("CloseHandle")
+)
+
+const (
+	mbOK              = 0x00000000
+	mbCancel          = 0x00000002
+	mbYesNo           = 0x00000004
+	mbIconQuestion    = 0x00000020
+	mbIconInformation = 0x00000040
+	mbSetForeground   = 0x00010000
+	mbTopmost         = 0x00040000
 )
 
 const cryptProtectUIForbidden = 0x1
@@ -131,7 +142,20 @@ func openExternalURL(raw string) error {
 	return nil
 }
 
-func showMessageBox(title, text string) {
+// 弹窗统一带 MB_SETFOREGROUND|MB_TOPMOST，避免从后台 goroutine 或托盘触发时
+// 窗口落到主窗口后面、只在任务栏露出按钮。owner 不可见时退回无 owner，防止弹窗被连带隐藏。
+func messageBoxOwner(owner uintptr) uintptr {
+	if owner != 0 {
+		visible, _, _ := procUser32IsWindowVisible.Call(owner)
+		iconic, _, _ := procIsIconic.Call(owner)
+		if visible == 0 || iconic != 0 {
+			return 0
+		}
+	}
+	return owner
+}
+
+func showMessageBoxFor(owner uintptr, title, text string) {
 	t, err := syscall.UTF16PtrFromString(text)
 	if err != nil {
 		return
@@ -140,23 +164,32 @@ func showMessageBox(title, text string) {
 	if err != nil {
 		return
 	}
-	// MB_OK | MB_ICONINFORMATION
-	procUser32MessageBoxW.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(caption)), 0x40)
+	procUser32MessageBoxW.Call(messageBoxOwner(owner), uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(caption)),
+		mbOK|mbIconInformation|mbSetForeground|mbTopmost)
+}
+
+func showMessageBox(title, text string) {
+	showMessageBoxFor(0, title, text)
+}
+
+// confirmMessageBoxFor 弹带 owner 的原生确认框，用户点「是」返回 true。
+func confirmMessageBoxFor(owner uintptr, title, text string) bool {
+	t, err := syscall.UTF16PtrFromString(text)
+	if err != nil {
+		return false
+	}
+	caption, err := syscall.UTF16PtrFromString(title)
+	if err != nil {
+		return false
+	}
+	r, _, _ := procUser32MessageBoxW.Call(messageBoxOwner(owner), uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(caption)),
+		mbYesNo|mbIconQuestion|mbSetForeground|mbTopmost)
+	return r == 6 // IDYES
 }
 
 // confirmMessageBox 弹原生确认框，用户点「是」返回 true。
 func confirmMessageBox(title, text string) bool {
-	t, err := syscall.UTF16PtrFromString(text)
-	if err != nil {
-		return false
-	}
-	caption, err := syscall.UTF16PtrFromString(title)
-	if err != nil {
-		return false
-	}
-	// MB_YESNO | MB_ICONQUESTION
-	r, _, _ := procUser32MessageBoxW.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(caption)), 0x24)
-	return r == 6 // IDYES
+	return confirmMessageBoxFor(0, title, text)
 }
 
 // acquireSingleInstance 用命名互斥量保证同一用户会话只运行一个客户端实例。

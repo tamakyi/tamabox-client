@@ -9,11 +9,22 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
+var clientTransport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns = 32
+	t.MaxIdleConnsPerHost = 8
+	t.IdleConnTimeout = 90 * time.Second
+	return t
+}()
+
+var sharedClientHTTP = &http.Client{Timeout: 10 * time.Second, Transport: clientTransport}
+
 func clientHTTP() *http.Client {
-	return &http.Client{Timeout: 10 * time.Second}
+	return sharedClientHTTP
 }
 
 func setClientHeaders(req *http.Request) {
@@ -129,6 +140,9 @@ const (
 // githubLatestReleaseURL 可被单测替换，避免测试访问真实 GitHub。
 var githubLatestReleaseURL = "https://api.github.com/repos/" + githubClientRepo + "/releases/latest"
 
+// githubClientReleaseURL 是手动下载更新的仓库发布页。
+var githubClientReleaseURL = "https://github.com/" + githubClientRepo + "/releases/latest"
+
 func githubAssetURL(tag, asset string) string {
 	if tag == "" {
 		return "https://github.com/" + githubClientRepo + "/releases/latest/download/" + asset
@@ -192,12 +206,22 @@ func fetchGitHubLatestVersion(ctx context.Context) (*serverVersionInfo, error) {
 // fetchVersionStatus 检查更新：GitHub Release 优先，站点接口作为兜底并补充最低版本策略。
 // 两者都不可用时返回错误；只要任一可用就合并可用信息。
 func fetchVersionStatus(ctx context.Context, server string) (*clientVersionStatus, error) {
-	gh, ghErr := fetchGitHubLatestVersion(ctx)
-	var srv *serverVersionInfo
-	var srvErr error
+	var gh, srv *serverVersionInfo
+	var ghErr, srvErr error
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		gh, ghErr = fetchGitHubLatestVersion(ctx)
+	}()
 	if server != "" {
-		srv, srvErr = fetchServerVersion(ctx, server)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			srv, srvErr = fetchServerVersion(ctx, server)
+		}()
 	}
+	wg.Wait()
 	if gh == nil && srv == nil {
 		if server == "" {
 			return nil, errors.New("GitHub 不可达")

@@ -150,15 +150,20 @@ type votesPage struct {
 	exportBtn   *walk.PushButton
 	resultsView *walk.TextEdit
 
-	items      []clientVoteSummary
-	detail     *clientVoteDetail
-	nextCursor string
-	hasMore    bool
-	loaded     bool
-	currentID  uint
-	listSeq    int
-	detailSeq  int
-	suppress   bool
+	items         []clientVoteSummary
+	detail        *clientVoteDetail
+	nextCursor    string
+	hasMore       bool
+	loaded        bool
+	currentID     uint
+	listSeq       int
+	detailSeq     int
+	listCancel    context.CancelFunc
+	detailCancel  context.CancelFunc
+	listLoading   bool
+	detailLoading bool
+	listKey       string
+	suppress      bool
 }
 
 func (v *votesPage) page() declarative.Composite {
@@ -265,7 +270,7 @@ func (v *votesPage) bind() {
 }
 
 func (v *votesPage) ensureLoaded() {
-	if !v.loaded {
+	if !v.loaded && !v.listLoading {
 		v.loadFirstPage()
 	}
 }
@@ -293,18 +298,29 @@ func (v *votesPage) loadFirstPage() {
 	if v.app == nil || v.app.closed.Load() {
 		return
 	}
+	status := v.statusFilter()
+	if v.listLoading && v.listKey == status {
+		return
+	}
+	if v.listCancel != nil {
+		v.listCancel()
+	}
 	v.listSeq++
 	seq := v.listSeq
-	status := v.statusFilter()
+	v.listLoading = true
+	v.listKey = status
 	v.app.setStatus("正在加载投票列表…")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	v.listCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		resp, err := v.app.api.ListVotes(ctx, status, "", 50)
 		v.app.runOnUI(func() {
 			if v.app.closed.Load() || seq != v.listSeq {
 				return
 			}
+			v.listLoading = false
+			v.listCancel = nil
 			if err != nil {
 				if errors.Is(err, errClientKeyInvalid) {
 					v.app.handleKeyInvalid()
@@ -333,22 +349,30 @@ func (v *votesPage) loadFirstPage() {
 }
 
 func (v *votesPage) loadMore() {
-	if v.app == nil || v.app.closed.Load() || !v.hasMore || v.nextCursor == "" {
+	if v.app == nil || v.app.closed.Load() || !v.hasMore || v.nextCursor == "" || v.listLoading {
 		return
+	}
+	if v.listCancel != nil {
+		v.listCancel()
 	}
 	v.listSeq++
 	seq := v.listSeq
 	status := v.statusFilter()
 	cursor := v.nextCursor
+	v.listLoading = true
+	v.listKey = status + "|" + cursor
 	v.moreBtn.SetEnabled(false)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	v.listCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		resp, err := v.app.api.ListVotes(ctx, status, cursor, 50)
 		v.app.runOnUI(func() {
 			if v.app.closed.Load() || seq != v.listSeq {
 				return
 			}
+			v.listLoading = false
+			v.listCancel = nil
 			if err != nil {
 				v.moreBtn.SetEnabled(true)
 				if errors.Is(err, errClientKeyInvalid) {
@@ -403,8 +427,15 @@ func (v *votesPage) loadDetail(id uint) {
 	if v.app == nil || v.app.closed.Load() {
 		return
 	}
+	if v.detailLoading && v.currentID == id {
+		return
+	}
+	if v.detailCancel != nil {
+		v.detailCancel()
+	}
 	v.detailSeq++
 	seq := v.detailSeq
+	v.detailLoading = true
 	v.currentID = id
 	if v.detailTitle != nil {
 		_ = v.detailTitle.SetText(fmt.Sprintf("投票 #%d", id))
@@ -414,14 +445,17 @@ func (v *votesPage) loadDetail(id uint) {
 	if v.exportBtn != nil {
 		v.exportBtn.SetEnabled(false)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	v.detailCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		d, err := v.app.api.GetVote(ctx, id)
 		v.app.runOnUI(func() {
 			if v.app.closed.Load() || seq != v.detailSeq {
 				return
 			}
+			v.detailLoading = false
+			v.detailCancel = nil
 			if err != nil {
 				if errors.Is(err, errClientKeyInvalid) {
 					v.app.handleKeyInvalid()
@@ -489,7 +523,12 @@ func (v *votesPage) applyDetail(d *clientVoteDetail) {
 }
 
 func (v *votesPage) clearDetail(msg string) {
+	if v.detailCancel != nil {
+		v.detailCancel()
+		v.detailCancel = nil
+	}
 	v.detailSeq++
+	v.detailLoading = false
 	v.detail = nil
 	v.currentID = 0
 	if v.detailTitle != nil {

@@ -102,31 +102,31 @@ func desktopShortcutPath() (string, error) {
 	return filepath.Join(dir, appTitle+".lnk"), nil
 }
 
-// promptDesktopShortcut 弹出三选项原生对话框：确认 / 取消 / 取消且以后不再询问。
+// promptDesktopShortcut 弹出三选项原生对话框：是 / 否 / 不再提示。
 func promptDesktopShortcut(hwnd uintptr) int {
 	titlePtr, err := syscall.UTF16PtrFromString(appTitle)
 	if err != nil {
 		return shortcutChoiceCancel
 	}
-	instrPtr, err := syscall.UTF16PtrFromString("是否在桌面创建快捷方式？")
+	instrPtr, err := syscall.UTF16PtrFromString("是否保留快捷方式到桌面？")
 	if err != nil {
 		return shortcutChoiceCancel
 	}
 	contentPtr, err := syscall.UTF16PtrFromString(
-		"选择「确认」将在桌面创建「狼的提问箱」快捷方式；选择「取消」下次仍会询问；选择「取消且以后不再询问」将不再提示。",
+		"选择「是」将在桌面创建「狼的提问箱」快捷方式；选择「否」本次跳过，下次关闭仍会询问；选择「不再提示」以后不再弹出。",
 	)
 	if err != nil {
 		return shortcutChoiceCancel
 	}
-	btnConfirmPtr, err := syscall.UTF16PtrFromString("确认")
+	btnConfirmPtr, err := syscall.UTF16PtrFromString("是")
 	if err != nil {
 		return shortcutChoiceCancel
 	}
-	btnCancelPtr, err := syscall.UTF16PtrFromString("取消")
+	btnCancelPtr, err := syscall.UTF16PtrFromString("否")
 	if err != nil {
 		return shortcutChoiceCancel
 	}
-	btnNeverPtr, err := syscall.UTF16PtrFromString("取消且以后不再询问")
+	btnNeverPtr, err := syscall.UTF16PtrFromString("不再提示")
 	if err != nil {
 		return shortcutChoiceCancel
 	}
@@ -175,7 +175,7 @@ func promptDesktopShortcut(hwnd uintptr) int {
 	putU64(52, uintptr(unsafe.Pointer(contentPtr)))
 	putU32(60, uint32(len(btnSpecs)))
 	putU64(64, uintptr(unsafe.Pointer(&btnBuf[0])))
-	putU32(72, uint32(tdButtonCancel)) // nDefaultButton
+	putU32(72, uint32(tdButtonConfirm)) // nDefaultButton
 
 	var clicked int32
 	r1, _, _ := procTaskDialogIndirect.Call(
@@ -209,7 +209,7 @@ func promptDesktopShortcut(hwnd uintptr) int {
 // fallbackShortcutPrompt 在 TaskDialog 不可用时退回系统 MessageBox（三按钮映射）。
 func fallbackShortcutPrompt() int {
 	textPtr, err := syscall.UTF16PtrFromString(
-		"是否在桌面创建快捷方式？\n\n是：确认创建\n否：取消（下次仍会询问）\n取消：取消且以后不再询问",
+		"是否保留快捷方式到桌面？\n\n是：在桌面创建「狼的提问箱」快捷方式\n否：本次跳过（下次仍会询问）\n取消：不再提示",
 	)
 	if err != nil {
 		return shortcutChoiceCancel
@@ -266,14 +266,33 @@ $sc.Save()`
 	return nil
 }
 
-// maybeOfferDesktopShortcut 在关闭/退出客户端时询问是否创建桌面快捷方式。
-// 已存在快捷方式或用户选择过「取消且以后不再询问」时静默跳过。
-func maybeOfferDesktopShortcut(keyPath string, hwnd uintptr) {
+func desktopShortcutExists() bool {
 	lnkPath, err := desktopShortcutPath()
 	if err != nil {
-		return
+		return false
 	}
-	if _, err := os.Stat(lnkPath); err == nil {
+	_, err = os.Stat(lnkPath)
+	return err == nil
+}
+
+// addDesktopShortcut 在桌面创建指向当前程序的快捷方式，并同步本地状态，
+// 使后续关闭窗口时不再弹出确认框。
+func addDesktopShortcut(keyPath string) error {
+	lnkPath, err := desktopShortcutPath()
+	if err != nil {
+		return err
+	}
+	if err := createDesktopShortcut(lnkPath); err != nil {
+		return err
+	}
+	_ = saveShortcutConfig(keyPath, shortcutConfig{DontAsk: true})
+	return nil
+}
+
+// maybeOfferDesktopShortcut 在关闭/退出客户端时询问是否保留桌面快捷方式。
+// 已存在快捷方式或用户选择过「不再提示」时静默跳过。
+func maybeOfferDesktopShortcut(keyPath string, hwnd uintptr) {
+	if desktopShortcutExists() {
 		return
 	}
 	if loadShortcutConfig(keyPath).DontAsk {
@@ -281,7 +300,7 @@ func maybeOfferDesktopShortcut(keyPath string, hwnd uintptr) {
 	}
 	switch promptDesktopShortcut(hwnd) {
 	case shortcutChoiceConfirm:
-		if err := createDesktopShortcut(lnkPath); err != nil {
+		if err := addDesktopShortcut(keyPath); err != nil {
 			showMessageBox(appTitle, "创建桌面快捷方式失败：\n"+err.Error())
 		}
 	case shortcutChoiceNever:

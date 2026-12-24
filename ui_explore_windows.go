@@ -57,6 +57,8 @@ type explorePage struct {
 	loading     bool
 	data        *clientExploreData
 	loadSeq     int
+	loadCancel  context.CancelFunc
+	loadKey     clientExploreFilter
 	suppress    bool
 }
 
@@ -184,10 +186,19 @@ func (p *explorePage) loadPage(page int) {
 	if page < 1 {
 		page = 1
 	}
+	filter := p.currentFilter()
+	filter.Page = page
+	if p.loading && p.loadKey == filter {
+		return
+	}
+	if p.loadCancel != nil {
+		p.loadCancel()
+	}
 	p.loadSeq++
 	seq := p.loadSeq
 	p.currentPage = page
 	p.loading = true
+	p.loadKey = filter
 	if p.searchBtn != nil {
 		p.searchBtn.SetEnabled(false)
 	}
@@ -198,10 +209,9 @@ func (p *explorePage) loadPage(page int) {
 		}
 	}
 	p.app.setStatus("正在加载探索内容…")
-	filter := p.currentFilter()
-	filter.Page = page
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	p.loadCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		data, err := p.app.api.Explore(ctx, filter)
 		p.app.runOnUI(func() {
@@ -209,6 +219,7 @@ func (p *explorePage) loadPage(page int) {
 				return
 			}
 			p.loading = false
+			p.loadCancel = nil
 			p.searchBtn.SetEnabled(true)
 			if err != nil {
 				p.view.errorText = "加载探索内容失败：" + err.Error()

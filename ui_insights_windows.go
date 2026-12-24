@@ -25,6 +25,7 @@ type insightsPage struct {
 	loading bool
 	loaded  bool
 	seq     int
+	cancel  context.CancelFunc
 }
 
 func (p *insightsPage) page() declarative.Composite {
@@ -58,6 +59,9 @@ func (p *insightsPage) load() {
 	if p.app == nil || p.app.closed.Load() {
 		return
 	}
+	if p.cancel != nil {
+		p.cancel()
+	}
 	p.seq++
 	seq := p.seq
 	p.loading = true
@@ -68,8 +72,9 @@ func (p *insightsPage) load() {
 		}
 	}
 	p.app.setStatus("正在加载数据洞察…")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	p.cancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		data, err := p.app.api.Insights(ctx)
 		p.app.runOnUI(func() {
@@ -77,6 +82,7 @@ func (p *insightsPage) load() {
 				return
 			}
 			p.loading = false
+			p.cancel = nil
 			if err != nil {
 				if errors.Is(err, errClientKeyInvalid) {
 					p.app.handleKeyInvalid()

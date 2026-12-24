@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -94,6 +95,9 @@ func fetchActiveVersionStatus(ctx context.Context, manager *profileManager) (*cl
 	if key, _ := manager.Active(); key != nil {
 		server = strings.TrimSpace(key.Server)
 	}
+	if server == "" {
+		return nil, errNoActiveSite
+	}
 	return fetchVersionStatus(ctx, server)
 }
 
@@ -122,7 +126,7 @@ func formatUpdateNotice(st *clientVersionStatus) (title, message, target string)
 }
 
 // startStartupUpdateCheck 启动后延迟检查一次当前站点版本；同一站点同一版本只提醒一次。
-func startStartupUpdateCheck(manager *profileManager, keyPath string) {
+func (u *updateChecker) StartStartupCheck(keyPath string) {
 	go func() {
 		timer := time.NewTimer(updateCheckStartupDelay)
 		defer timer.Stop()
@@ -130,7 +134,7 @@ func startStartupUpdateCheck(manager *profileManager, keyPath string) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 		defer cancel()
-		st, err := fetchActiveVersionStatus(ctx, manager)
+		st, err := u.check(ctx)
 		if err != nil {
 			return
 		}
@@ -139,7 +143,7 @@ func startStartupUpdateCheck(manager *profileManager, keyPath string) {
 			return
 		}
 		stateServer := "github"
-		if key, _ := manager.Active(); key != nil && strings.TrimSpace(key.Server) != "" {
+		if key, _ := u.manager.Active(); key != nil && strings.TrimSpace(key.Server) != "" {
 			stateServer = key.Server
 		}
 		state := updateNoticeState{Server: stateServer, Version: updateNoticeVersion(st), Kind: kind}
@@ -161,35 +165,156 @@ func startStartupUpdateCheck(manager *profileManager, keyPath string) {
 
 type updateChecker struct {
 	manager *profileManager
-	running atomic.Bool
+
+	uiMu      sync.RWMutex
+	runOnUI   func(func())
+	ownerHWND func() uintptr
+	beginUI   func()
+	endUI     func()
+
+	manualRunning atomic.Bool
+	mu            sync.Mutex
+	running       bool
+	waitCh        chan struct{}
+	cacheAt       time.Time
+	cacheServer   string
+	cacheStatus   *clientVersionStatus
+	cacheErr      error
 }
+
+const updateCheckCacheTTL = 30 * time.Second
 
 func newUpdateChecker(manager *profileManager) *updateChecker {
 	return &updateChecker{manager: manager}
 }
 
-func (u *updateChecker) CheckManual() {
-	if !u.running.CompareAndSwap(false, true) {
+// SetUI 绑定主窗口调度与检查中提示；未绑定时在当前线程直接执行（供测试/非 Windows 使用）。
+func (u *updateChecker) SetUI(runOnUI func(func()), owner func() uintptr, begin, end func()) {
+	u.uiMu.Lock()
+	u.runOnUI, u.ownerHWND, u.beginUI, u.endUI = runOnUI, owner, begin, end
+	u.uiMu.Unlock()
+}
+
+func (u *updateChecker) dispatch(fn func()) {
+	u.uiMu.RLock()
+	run := u.runOnUI
+	u.uiMu.RUnlock()
+	if run != nil {
+		run(fn)
 		return
 	}
+	fn()
+}
+
+func (u *updateChecker) dialogOwner() uintptr {
+	u.uiMu.RLock()
+	fn := u.ownerHWND
+	u.uiMu.RUnlock()
+	if fn == nil {
+		return 0
+	}
+	return fn()
+}
+
+func (u *updateChecker) beginChecking() {
+	u.uiMu.RLock()
+	fn := u.beginUI
+	u.uiMu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (u *updateChecker) endChecking() {
+	u.uiMu.RLock()
+	fn := u.endUI
+	u.uiMu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// check 合并并发检查并短暂缓存结果，避免启动检查与手动检查重复请求 GitHub 和站点。
+func (u *updateChecker) check(ctx context.Context) (*clientVersionStatus, error) {
+	server := ""
+	if key, _ := u.manager.Active(); key != nil {
+		server = strings.TrimSpace(key.Server)
+	}
+	if server == "" {
+		return nil, errNoActiveSite
+	}
+	u.mu.Lock()
+	if u.running {
+		ch := u.waitCh
+		u.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		u.mu.Lock()
+		st, err := u.cacheStatus, u.cacheErr
+		u.mu.Unlock()
+		return st, err
+	}
+	if u.cacheStatus != nil || u.cacheErr != nil {
+		if u.cacheServer == server && time.Since(u.cacheAt) < updateCheckCacheTTL {
+			st, err := u.cacheStatus, u.cacheErr
+			u.mu.Unlock()
+			return st, err
+		}
+	}
+	u.running = true
+	ch := make(chan struct{})
+	u.waitCh = ch
+	u.mu.Unlock()
+
+	st, err := fetchActiveVersionStatus(ctx, u.manager)
+	u.mu.Lock()
+	u.running = false
+	u.cacheAt = time.Now()
+	u.cacheServer = server
+	u.cacheStatus = st
+	u.cacheErr = err
+	close(ch)
+	u.mu.Unlock()
+	return st, err
+}
+
+const updateCheckMinFeedback = 450 * time.Millisecond
+
+func (u *updateChecker) CheckManual() {
+	if !u.manualRunning.CompareAndSwap(false, true) {
+		u.dispatch(u.beginChecking)
+		return
+	}
+	u.dispatch(u.beginChecking)
+	started := time.Now()
 	go func() {
-		defer u.running.Store(false)
+		defer u.manualRunning.Store(false)
 		ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 		defer cancel()
-		st, err := fetchActiveVersionStatus(ctx, u.manager)
-		if errors.Is(err, errNoActiveSite) {
-			showMessageBox(appTitle, "还没有导入客户端密钥，请先导入密钥或扫码登录站点后再检查更新。")
-			return
+		st, err := u.check(ctx)
+		if wait := updateCheckMinFeedback - time.Since(started); wait > 0 {
+			time.Sleep(wait)
 		}
-		if err != nil {
-			showMessageBox(appTitle, "检查更新失败："+err.Error())
-			return
-		}
-		u.showManualResult(st)
+		u.dispatch(func() {
+			u.endChecking()
+			owner := u.dialogOwner()
+			if errors.Is(err, errNoActiveSite) {
+				showMessageBoxFor(owner, appTitle, "还没有导入客户端密钥，请先导入密钥或扫码登录站点后再检查更新。")
+				return
+			}
+			if err != nil {
+				showMessageBoxFor(owner, appTitle, "检查更新失败："+err.Error())
+				return
+			}
+			u.showManualResult(owner, st)
+		})
 	}()
 }
 
-func (u *updateChecker) showManualResult(st *clientVersionStatus) {
+func (u *updateChecker) showManualResult(owner uintptr, st *clientVersionStatus) {
 	switch updateNoticeKind(st) {
 	case "unsupported":
 		text := fmt.Sprintf("当前客户端版本 %s 已不再受支持。", st.Current)
@@ -198,37 +323,37 @@ func (u *updateChecker) showManualResult(st *clientVersionStatus) {
 		} else if st.Min != "" {
 			text += fmt.Sprintf("\n站点要求至少 %s。", st.Min)
 		}
-		u.offerUpdate(text, st)
+		u.offerUpdate(owner, text, st)
 	case "update":
 		text := fmt.Sprintf("发现新版本 %s，当前版本 %s。", st.Latest, st.Current)
-		u.offerUpdate(text, st)
+		u.offerUpdate(owner, text, st)
 	default:
 		latest := st.Latest
 		if latest == "" {
 			latest = st.Current
 		}
-		showMessageBox(appTitle, fmt.Sprintf("当前已是最新版本（%s）。", latest))
+		showMessageBoxFor(owner, appTitle, fmt.Sprintf("当前已是最新版本（%s）。", latest))
 	}
 }
 
-func (u *updateChecker) offerUpdate(text string, st *clientVersionStatus) {
+func (u *updateChecker) offerUpdate(owner uintptr, text string, st *clientVersionStatus) {
 	target := safeDownloadURL(st.DownloadURL)
 	if target == "" {
-		showMessageBox(appTitle, text+"\n\n请联系站点管理员获取新版本。")
+		showMessageBoxFor(owner, appTitle, text+"\n\n请联系站点管理员获取新版本。")
 		return
 	}
 	if desktopUpdates.Available() {
-		if !confirmMessageBox(appTitle, text+"\n\n是否立即下载并自动更新？") {
+		if !confirmMessageBoxFor(owner, appTitle, text+"\n\n是否立即下载并自动更新？") {
 			return
 		}
 		if desktopUpdates.OpenPage(st) {
 			return
 		}
 	}
-	if !confirmMessageBox(appTitle, text+"\n\n是否打开下载页面？") {
+	if !confirmMessageBoxFor(owner, appTitle, text+"\n\n是否打开下载页面？") {
 		return
 	}
 	if err := openExternalURL(target); err != nil {
-		showMessageBox(appTitle, "无法打开下载页面："+err.Error())
+		showMessageBoxFor(owner, appTitle, "无法打开下载页面："+err.Error())
 	}
 }

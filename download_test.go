@@ -220,6 +220,58 @@ func TestUpdateServiceChecksumMismatch(t *testing.T) {
 	}
 }
 
+func TestUpdateServiceBothSlowExposesReleaseURL(t *testing.T) {
+	payload := bytes.Repeat([]byte("C"), 64*1024)
+	slowHandler := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		flusher, _ := w.(http.Flusher)
+		for off := 0; off < len(payload); off += 1024 {
+			select {
+			case <-r.Context().Done():
+				return
+			default:
+			}
+			_, _ = w.Write(payload[off : off+1024])
+			if flusher != nil {
+				flusher.Flush()
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	direct := httptest.NewServer(http.HandlerFunc(slowHandler))
+	defer direct.Close()
+	mirror := httptest.NewServer(http.HandlerFunc(slowHandler))
+	defer mirror.Close()
+
+	applied := make(chan string, 1)
+	svc := newUpdateService()
+	svc.mirrors = []string{mirror.URL + "/"}
+	svc.updatesDir = func() (string, error) { return t.TempDir(), nil }
+	svc.apply = func(path string, spec updateSpec) error {
+		applied <- path
+		return nil
+	}
+	svc.slowWindow = 80 * time.Millisecond
+	svc.minSpeed = 40 * 1024
+	svc.slowMinSize = 0
+	svc.stallTimeout = 0
+	if _, err := svc.Start(&updateSpec{Version: "1.0.3", DownloadURL: direct.URL + "/app.exe"}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	snap := waitUpdateState(t, svc, updateStateError)
+	if snap.ReleaseURL == "" || !strings.Contains(snap.ReleaseURL, "github.com/tamakyi/tamabox-client/releases") {
+		t.Fatalf("release url = %q", snap.ReleaseURL)
+	}
+	if !strings.Contains(snap.Error, "较慢") {
+		t.Fatalf("error = %q", snap.Error)
+	}
+	select {
+	case <-applied:
+		t.Fatal("both slow must not apply")
+	default:
+	}
+}
+
 func TestUpdateServiceHTTPError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)

@@ -25,12 +25,25 @@ const (
 
 // imageCache 把图片按 URL 哈希保存到用户缓存目录。图片内容是公开的可寻址资源，
 // 不需要带客户端密钥；先写临时文件再改名，避免下载中断留下半张图片。
+type imageLoadCall struct {
+	done chan struct{}
+	data []byte
+	err  error
+}
+
 type imageCache struct {
-	dir      string
-	client   *http.Client
-	maxBytes int64
-	maxFiles int
-	pruneMu  sync.Mutex
+	dir        string
+	client     *http.Client
+	maxBytes   int64
+	maxFiles   int
+	pruneMu    sync.Mutex
+	indexed    bool
+	fileCount  int
+	totalBytes int64
+	lastScan   time.Time
+
+	inflightMu sync.Mutex
+	inflight   map[string]*imageLoadCall
 }
 
 func newImageCache() *imageCache {
@@ -44,7 +57,7 @@ func newImageCache() *imageCache {
 func newImageCacheAt(dir string) *imageCache {
 	return &imageCache{
 		dir:      dir,
-		client:   &http.Client{Timeout: 25 * time.Second},
+		client:   &http.Client{Timeout: 25 * time.Second, Transport: clientTransport},
 		maxBytes: imageCacheMaxBytes,
 		maxFiles: imageCacheMaxFiles,
 	}
@@ -67,6 +80,39 @@ func (c *imageCache) Load(ctx context.Context, rawURL string) ([]byte, error) {
 		return data, nil
 	}
 
+	c.inflightMu.Lock()
+	if call, ok := c.inflight[rawURL]; ok {
+		c.inflightMu.Unlock()
+		select {
+		case <-call.done:
+			return call.data, call.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if c.inflight == nil {
+		c.inflight = make(map[string]*imageLoadCall)
+	}
+	call := &imageLoadCall{done: make(chan struct{})}
+	c.inflight[rawURL] = call
+	c.inflightMu.Unlock()
+
+	data, err := c.fetchWithFallback(ctx, rawURL)
+	// 缓存写入失败(例如缓存目录只读)不影响本次查看；只是下次需要重新下载。
+	if err == nil {
+		if serr := c.store(path, data); serr == nil {
+			touchImageCacheFile(path)
+		}
+	}
+	c.inflightMu.Lock()
+	call.data, call.err = data, err
+	delete(c.inflight, rawURL)
+	c.inflightMu.Unlock()
+	close(call.done)
+	return data, err
+}
+
+func (c *imageCache) fetchWithFallback(ctx context.Context, rawURL string) ([]byte, error) {
 	data, err := c.fetch(ctx, rawURL)
 	if err != nil && isLoopbackImageHTTPSURL(rawURL) && ctx.Err() == nil {
 		// 本地评测/开发环境可能让 API 返回 https://127.0.0.1:PORT/...，而本机 S3
@@ -76,14 +122,7 @@ func (c *imageCache) Load(ctx context.Context, rawURL string) ([]byte, error) {
 			data, err = retry, nil
 		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	// 缓存写入失败(例如缓存目录只读)不影响本次查看；只是下次需要重新下载。
-	if err := c.store(path, data); err == nil {
-		touchImageCacheFile(path)
-	}
-	return data, nil
+	return data, err
 }
 
 func isLoopbackImageHTTPSURL(rawURL string) bool {
@@ -156,7 +195,7 @@ func (c *imageCache) store(path string, data []byte) error {
 		return err
 	}
 	cleanup = false
-	c.prune()
+	c.afterStore(int64(len(data)))
 	return nil
 }
 
@@ -165,12 +204,47 @@ func touchImageCacheFile(path string) {
 	_ = os.Chtimes(path, now, now)
 }
 
-// prune 按最近使用时间淘汰旧图片，保证缓存目录有大小上限。
-func (c *imageCache) prune() {
+func (c *imageCache) afterStore(size int64) {
 	c.pruneMu.Lock()
 	defer c.pruneMu.Unlock()
+	if !c.indexed || time.Since(c.lastScan) > 10*time.Minute {
+		c.scanIndexLocked()
+	} else {
+		c.fileCount++
+		c.totalBytes += size
+	}
+	if c.fileCount > c.maxFiles || c.totalBytes > c.maxBytes {
+		c.pruneLocked()
+	}
+}
+
+func (c *imageCache) scanIndexLocked() {
 	entries, err := os.ReadDir(c.dir)
 	if err != nil {
+		return
+	}
+	var count int
+	var total int64
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".img" {
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			count++
+			total += info.Size()
+		}
+	}
+	c.indexed = true
+	c.fileCount = count
+	c.totalBytes = total
+	c.lastScan = time.Now()
+}
+
+// pruneLocked 按最近使用时间淘汰旧图片，保证缓存目录有大小上限。
+func (c *imageCache) pruneLocked() {
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		c.indexed = false
 		return
 	}
 	type item struct {
@@ -191,17 +265,19 @@ func (c *imageCache) prune() {
 		items = append(items, item{path: filepath.Join(c.dir, entry.Name()), size: info.Size(), mod: info.ModTime()})
 		total += info.Size()
 	}
-	if len(items) <= c.maxFiles && total <= c.maxBytes {
-		return
-	}
 	sort.Slice(items, func(i, j int) bool { return items[i].mod.Before(items[j].mod) })
+	remaining := len(items)
 	for _, it := range items {
-		if len(items) <= c.maxFiles && total <= c.maxBytes {
+		if remaining <= c.maxFiles && total <= c.maxBytes {
 			break
 		}
 		if err := os.Remove(it.path); err == nil {
 			total -= it.size
-			items = items[1:]
+			remaining--
 		}
 	}
+	c.indexed = true
+	c.fileCount = remaining
+	c.totalBytes = total
+	c.lastScan = time.Now()
 }

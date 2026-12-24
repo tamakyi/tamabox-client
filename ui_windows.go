@@ -525,15 +525,19 @@ type mainApp struct {
 	updateChecker *updateChecker
 	notifySnooze  *time.Timer
 
-	closed        atomic.Bool
-	exitRequested atomic.Bool
-	exitReason    int
-	updateOpen    bool
-	profilesOpen  bool
-	dialogs       map[*walk.Dialog]bool
+	closed         atomic.Bool
+	exitRequested  atomic.Bool
+	exitReason     int
+	updateOpen     bool
+	updateChecking *walk.Dialog
+	profilesOpen   bool
+	dialogs        map[*walk.Dialog]bool
 
 	sizeMu    sync.Mutex
 	sizeTimer *time.Timer
+
+	profileSeq    int
+	profileCancel context.CancelFunc
 }
 
 func (app *mainApp) setStatus(text string) {
@@ -597,6 +601,28 @@ func (app *mainApp) requestExitLoop(reason int) {
 	_ = app.win.Close()
 }
 
+// handleCloseRequest 处理主窗口关闭按钮：按已保存的偏好直接执行，否则询问
+// 最小化到任务栏还是关闭程序，并允许记住选择。
+func (app *mainApp) handleCloseRequest(hwnd uintptr, keyPath string) {
+	action := normalizeCloseAction(loadCloseConfig(keyPath).Action)
+	if action == "" {
+		choice, remember := promptCloseAction(hwnd)
+		action = normalizeCloseAction(choice)
+		if action == "" {
+			return
+		}
+		if remember {
+			_ = saveCloseConfig(keyPath, closeConfig{Action: action})
+		}
+	}
+	if action == closeActionMinimize {
+		minimizeWindowToTaskbar(hwnd)
+		return
+	}
+	maybeOfferDesktopShortcut(keyPath, hwnd)
+	app.requestExitLoop(mainExitQuit)
+}
+
 func runMainWindow(manager *profileManager, keyPath string) int {
 	key, _ := manager.Active()
 	if key == nil {
@@ -624,6 +650,12 @@ func runMainWindow(manager *profileManager, keyPath string) int {
 		return mainExitQuit
 	}
 	app.updateChecker = newUpdateChecker(manager)
+	app.updateChecker.SetUI(
+		func(fn func()) { app.runOnUI(fn) },
+		func() uintptr { return uintptr(app.win.Handle()) },
+		app.showUpdateChecking,
+		app.closeUpdateChecking,
+	)
 
 	desktopUpdates.SetUI("native://app", func(page string) {
 		app.runOnUI(func() { app.showUpdateDialog() })
@@ -641,7 +673,7 @@ func runMainWindow(manager *profileManager, keyPath string) int {
 			app.requestExitLoop(mainExitQuit)
 		},
 		func() {
-			maybeOfferDesktopShortcut(keyPath, hwnd)
+			app.handleCloseRequest(hwnd, keyPath)
 		},
 		app.updateChecker.CheckManual,
 	); err == nil && tray != nil {
@@ -657,8 +689,18 @@ func runMainWindow(manager *profileManager, keyPath string) int {
 			func() { app.runOnUI(app.markLatestNotificationRead) },
 			func() { app.runOnUI(app.snoozeLatestNotification) },
 		)
+		tr.SetShortcutAction(func() {
+			app.runOnUI(func() {
+				if err := addDesktopShortcut(keyPath); err != nil {
+					showMessageBox(appTitle, "添加桌面快捷方式失败：\n"+err.Error())
+					return
+				}
+				app.setStatus("已添加快捷方式到桌面")
+				notifyDesktop(appTitle, "已添加快捷方式到桌面")
+			})
+		})
 	}
-	startStartupUpdateCheck(manager, keyPath)
+	app.updateChecker.StartStartupCheck(keyPath)
 
 	app.loadProfile()
 	app.qPage.loadFirstPage()
@@ -667,6 +709,9 @@ func runMainWindow(manager *profileManager, keyPath string) int {
 
 	// 关窗前把还在防抖窗口里的回答/私聊文字落盘，避免最后几个字来不及保存。
 	app.flushDrafts()
+	if app.profileCancel != nil {
+		app.profileCancel()
+	}
 	if app.notifySnooze != nil {
 		app.notifySnooze.Stop()
 	}
@@ -906,15 +951,22 @@ func (app *mainApp) handleDroppedFiles(files []string) {
 }
 
 func (app *mainApp) loadProfile() {
+	if app.profileCancel != nil {
+		app.profileCancel()
+	}
+	app.profileSeq++
+	seq := app.profileSeq
 	app.setStatus("正在加载账号资料…")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	app.profileCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		p, err := app.api.Profile(ctx)
 		app.runOnUI(func() {
-			if app.closed.Load() {
+			if app.closed.Load() || seq != app.profileSeq {
 				return
 			}
+			app.profileCancel = nil
 			if err != nil {
 				if errors.Is(err, errClientKeyInvalid) {
 					app.handleKeyInvalid()
@@ -964,6 +1016,27 @@ func (app *mainApp) applyProfile() {
 	if app.cPage != nil {
 		app.cPage.applyLimits(p)
 	}
+}
+
+// applySettingsProfile 用设置接口返回的用户与限额更新当前资料，避免保存设置后再重复请求 /profile。
+func (app *mainApp) applySettingsProfile(got *clientSettings) {
+	if got == nil {
+		return
+	}
+	if app.profile == nil {
+		app.profile = &clientProfile{}
+	}
+	app.profile.User.Name = got.User.Name
+	app.profile.User.Domain = got.User.Domain
+	app.profile.User.Language = got.User.Language
+	app.profile.User.AllowChat = got.User.AllowChat
+	app.profile.User.ChatMaxMessages = got.User.ChatMaxMessages
+	app.profile.Limits.AnswerContentLen = got.Limits.AnswerContentLen
+	app.profile.Limits.FollowUpContentLen = got.Limits.FollowUpContentLen
+	app.profile.Limits.ChatMessageLen = got.Limits.ChatMessageLen
+	app.profile.Limits.ChatMaxMessages = got.Limits.ChatMaxMessages
+	app.profile.Limits.MaxFollowUpCount = got.Limits.MaxFollowUpCount
+	app.applyProfile()
 }
 
 func (app *mainApp) handleKeyInvalid() {
@@ -1484,24 +1557,89 @@ func formatBytesUI(n int64) string {
 	return fmt.Sprintf("%.1f %s", v, units[i])
 }
 
+// showUpdateChecking 显示或置前“正在检查更新”提示，避免用户点击后不知道是否已开始检查。
+func (app *mainApp) showUpdateChecking() {
+	if app.closed.Load() {
+		return
+	}
+	if app.updateChecking != nil && app.updateChecking.Handle() != 0 {
+		bringWindowToForeground(uintptr(app.updateChecking.Handle()))
+		return
+	}
+	var owner walk.Form
+	if app.win != nil && app.win.Visible() {
+		if r, _, _ := procIsIconic.Call(uintptr(app.win.Handle())); r == 0 {
+			owner = app.win
+		}
+	}
+	var dlg *walk.Dialog
+	err := declarative.Dialog{
+		AssignTo:   &dlg,
+		Title:      appTitle + " 检查更新",
+		Size:       declarative.Size{Width: 360, Height: 150},
+		MinSize:    declarative.Size{Width: 320, Height: 130},
+		Font:       uiFont,
+		Background: uiThemeBgBrush(),
+		Layout: declarative.VBox{
+			Alignment: declarative.AlignHNearVNear,
+			Margins:   declarative.Margins{Left: 22, Top: 18, Right: 22, Bottom: 16},
+			Spacing:   14,
+		},
+		Children: []declarative.Widget{
+			declarative.Label{Text: "正在检查更新，请稍候…", Font: uiFont},
+			declarative.ProgressBar{MarqueeMode: true, MinSize: declarative.Size{Height: 14}},
+		},
+	}.Create(owner)
+	if err != nil {
+		return
+	}
+	uiThemeNativeControls(dlg.Handle())
+	app.registerDialog(dlg)
+	app.updateChecking = dlg
+	dlg.Closing().Attach(func(canceled *bool, reason walk.CloseReason) {
+		app.unregisterDialog(dlg)
+		if app.updateChecking == dlg {
+			app.updateChecking = nil
+		}
+	})
+	dlg.Show()
+	bringWindowToForeground(uintptr(dlg.Handle()))
+	// 首次 Show 后系统可能把焦点交回 owner，稍后再置前一次确保对话框留在前台。
+	time.AfterFunc(120*time.Millisecond, func() {
+		app.runOnUI(func() {
+			if app.updateChecking == dlg && dlg.Handle() != 0 {
+				bringWindowToForeground(uintptr(dlg.Handle()))
+			}
+		})
+	})
+}
+
+func (app *mainApp) closeUpdateChecking() {
+	dlg := app.updateChecking
+	app.updateChecking = nil
+	if dlg != nil && dlg.Handle() != 0 {
+		dlg.Close(0)
+	}
+}
+
 func (app *mainApp) showUpdateDialog() {
 	if app.closed.Load() || app.updateOpen {
 		return
 	}
 	app.updateOpen = true
-	defer func() { app.updateOpen = false }()
 	showWindowForeground(uintptr(app.win.Handle()))
 
 	var dlg *walk.Dialog
-	var titleLabel, versionLabel, bytesLabel, speedLabel, statusLabel, hintLabel, errLabel *walk.Label
+	var titleLabel, versionLabel, bytesLabel, speedLabel, statusLabel, hintLabel, errLabel, releaseLabel *walk.Label
 	var progress *walk.ProgressBar
-	var retryBtn, closeBtn *walk.PushButton
+	var retryBtn, closeBtn, releaseBtn *walk.PushButton
+	var releaseRow *walk.Composite
 
 	err := declarative.Dialog{
 		AssignTo:   &dlg,
 		Title:      appTitle + " 更新",
-		Size:       declarative.Size{Width: 540, Height: 380},
-		MinSize:    declarative.Size{Width: 480, Height: 340},
+		Size:       declarative.Size{Width: 540, Height: 410},
+		MinSize:    declarative.Size{Width: 480, Height: 370},
 		Font:       uiFont,
 		Background: uiThemeBgBrush(),
 		Layout:     declarative.VBox{Alignment: declarative.AlignHNearVNear, Margins: declarative.Margins{Left: 24, Top: 18, Right: 24, Bottom: 16}, Spacing: 8},
@@ -1520,6 +1658,15 @@ func (app *mainApp) showUpdateDialog() {
 			declarative.Label{AssignTo: &hintLabel, Text: "更新期间请保持客户端运行；下载完成后会自动关闭客户端并启动新版本。", StretchFactor: 1},
 			declarative.Label{AssignTo: &errLabel, Text: ""},
 			declarative.Composite{
+				AssignTo: &releaseRow,
+				Visible:  false,
+				Layout:   declarative.HBox{Alignment: declarative.AlignHNearVCenter, MarginsZero: true, Spacing: 8},
+				Children: []declarative.Widget{
+					declarative.Label{AssignTo: &releaseLabel, Text: "", Font: uiSmallFont, StretchFactor: 1},
+					declarative.PushButton{AssignTo: &releaseBtn, Text: "打开发布页", MinSize: declarative.Size{Width: 104, Height: 30}},
+				},
+			},
+			declarative.Composite{
 				Layout: declarative.HBox{Alignment: declarative.AlignHNearVNear, MarginsZero: true, Spacing: 8},
 				Children: []declarative.Widget{
 					declarative.PushButton{AssignTo: &retryBtn, Text: "重试下载"},
@@ -1530,6 +1677,7 @@ func (app *mainApp) showUpdateDialog() {
 		},
 	}.Create(app.win)
 	if err != nil {
+		app.updateOpen = false
 		showMessageBox(appTitle, "无法打开更新窗口："+err.Error())
 		return
 	}
@@ -1539,14 +1687,23 @@ func (app *mainApp) showUpdateDialog() {
 	uiColorLabel(statusLabel, uiColText)
 	uiColorLabel(hintLabel, uiColMuted)
 	uiColorLabel(errLabel, uiColDanger)
+	uiColorLabel(releaseLabel, uiColSecondary)
 	uiStyleButton(retryBtn, uiButtonInk)
 	uiStyleButton(closeBtn, uiButtonOutline)
+	uiStyleButton(releaseBtn, uiButtonOutline)
 	uiThemeNativeControls(dlg.Handle())
 	app.registerDialog(dlg)
-	defer app.unregisterDialog(dlg)
 	retryBtn.SetEnabled(false)
 	stopCh := make(chan struct{})
-	defer close(stopCh)
+	var stopOnce sync.Once
+	stopPolling := func() { stopOnce.Do(func() { close(stopCh) }) }
+	var closed atomic.Bool
+	dlg.Closing().Attach(func(canceled *bool, reason walk.CloseReason) {
+		closed.Store(true)
+		stopPolling()
+		app.unregisterDialog(dlg)
+		app.updateOpen = false
+	})
 
 	stateText := map[string]string{
 		updateStateIdle:           "等待开始下载…",
@@ -1558,8 +1715,9 @@ func (app *mainApp) showUpdateDialog() {
 		updateStateError:          "下载失败",
 	}
 
+	releaseURL := ""
 	render := func(s updateSnapshot) {
-		if dlg.Handle() == 0 {
+		if closed.Load() || dlg.Handle() == 0 {
 			return
 		}
 		if s.Version != "" {
@@ -1604,13 +1762,27 @@ func (app *mainApp) showUpdateDialog() {
 		if s.State == updateStateRestarting {
 			hintText = "即将自动关闭旧版本并重新打开，请稍候…"
 		}
+		if s.State == updateStateError {
+			hintText = ""
+			if s.ReleaseURL != "" {
+				hintText = "可点击下方按钮打开 GitHub Releases 页面手动下载最新版本。"
+			}
+		}
 		if len(hints) > 0 {
 			hintText += "（" + strings.Join(hints, "，") + "）"
 		}
-		if s.State == updateStateError {
-			hintText = ""
-		}
 		_ = hintLabel.SetText(hintText)
+		releaseURL = s.ReleaseURL
+		if releaseRow != nil {
+			if releaseURL != "" {
+				releaseRow.SetVisible(true)
+				_ = releaseLabel.SetText(releaseURL)
+				releaseBtn.SetEnabled(true)
+			} else {
+				releaseRow.SetVisible(false)
+				releaseBtn.SetEnabled(false)
+			}
+		}
 		if s.State == updateStateError {
 			msg := s.Error
 			if msg == "" {
@@ -1632,12 +1804,32 @@ func (app *mainApp) showUpdateDialog() {
 		}
 	})
 	closeBtn.Clicked().Attach(func() { dlg.Close(0) })
+	releaseBtn.Clicked().Attach(func() {
+		target := releaseURL
+		if target == "" {
+			target = githubClientReleaseURL
+		}
+		if err := openExternalURL(target); err != nil {
+			showMessageBox(appTitle, "无法打开发布页："+err.Error())
+		}
+	})
 
 	if snap, serr := desktopUpdates.Start(nil); serr != nil {
 		render(updateSnapshot{State: updateStateError, Error: serr.Error(), Percent: -1})
 	} else {
 		render(snap)
 	}
+
+	// 非模态显示：主窗口在更新期间仍可正常移动、切换页面和最小化。
+	dlg.Show()
+	bringWindowToForeground(uintptr(dlg.Handle()))
+	time.AfterFunc(120*time.Millisecond, func() {
+		app.runOnUI(func() {
+			if app.updateOpen && dlg.Handle() != 0 {
+				bringWindowToForeground(uintptr(dlg.Handle()))
+			}
+		})
+	})
 
 	go func() {
 		ticker := time.NewTicker(300 * time.Millisecond)
@@ -1648,10 +1840,11 @@ func (app *mainApp) showUpdateDialog() {
 				return
 			case <-ticker.C:
 			}
+			if closed.Load() {
+				return
+			}
 			snap := desktopUpdates.Snapshot()
 			dlg.Synchronize(func() { render(snap) })
 		}
 	}()
-
-	dlg.Run()
 }

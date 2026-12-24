@@ -17,7 +17,11 @@ func openExternalURL(raw string) error { return errors.New("not supported") }
 
 func showMessageBox(title, text string) {}
 
+func showMessageBoxFor(owner uintptr, title, text string) {}
+
 func confirmMessageBox(title, text string) bool { return false }
+
+func confirmMessageBoxFor(owner uintptr, title, text string) bool { return false }
 
 func acquireSingleInstance(name string) (release func(), already bool, err error) {
 	return func() {}, false, nil

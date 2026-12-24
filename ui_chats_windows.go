@@ -122,6 +122,11 @@ type chatPage struct {
 
 	listSeq          int
 	detailSeq        int
+	listCancel       context.CancelFunc
+	detailCancel     context.CancelFunc
+	listLoading      bool
+	detailLoading    bool
+	listCursor       string
 	suppressSelect   bool
 	pendingOpenToken string
 }
@@ -317,7 +322,7 @@ func (c *chatPage) chatDraftText(token string) string {
 }
 
 func (c *chatPage) ensureLoaded() {
-	if !c.loaded {
+	if !c.loaded && !c.listLoading {
 		c.loadFirstPage()
 	}
 }
@@ -326,17 +331,28 @@ func (c *chatPage) loadFirstPage() {
 	if c.app == nil || c.app.closed.Load() {
 		return
 	}
+	if c.listLoading && c.listCursor == "" {
+		return
+	}
+	if c.listCancel != nil {
+		c.listCancel()
+	}
 	c.listSeq++
 	seq := c.listSeq
+	c.listLoading = true
+	c.listCursor = ""
 	c.app.setStatus("正在加载私聊会话…")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	c.listCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		resp, err := c.app.api.ListChats(ctx, "", 50)
 		c.app.runOnUI(func() {
 			if c.app.closed.Load() || seq != c.listSeq {
 				return
 			}
+			c.listLoading = false
+			c.listCancel = nil
 			if err != nil {
 				if errors.Is(err, errClientKeyInvalid) {
 					c.app.handleKeyInvalid()
@@ -375,22 +391,30 @@ func (c *chatPage) loadFirstPage() {
 }
 
 func (c *chatPage) loadMore() {
-	if c.app == nil || c.app.closed.Load() || !c.hasMore || c.nextCursor == "" {
+	if c.app == nil || c.app.closed.Load() || !c.hasMore || c.nextCursor == "" || c.listLoading {
 		return
+	}
+	if c.listCancel != nil {
+		c.listCancel()
 	}
 	c.listSeq++
 	seq := c.listSeq
 	cursor := c.nextCursor
+	c.listLoading = true
+	c.listCursor = cursor
 	c.moreBtn.SetEnabled(false)
 	c.app.setStatus("正在加载更多会话…")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	c.listCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		resp, err := c.app.api.ListChats(ctx, cursor, 50)
 		c.app.runOnUI(func() {
 			if c.app.closed.Load() || seq != c.listSeq {
 				return
 			}
+			c.listLoading = false
+			c.listCancel = nil
 			if err != nil {
 				c.moreBtn.SetEnabled(true)
 				if errors.Is(err, errClientKeyInvalid) {
@@ -432,6 +456,15 @@ func (c *chatPage) openConversation(token string) {
 	if token == "" {
 		return
 	}
+	if c.loaded {
+		for _, it := range c.items {
+			if it.Token == token {
+				c.pendingOpenToken = ""
+				c.openConversationNow(token)
+				return
+			}
+		}
+	}
 	c.pendingOpenToken = token
 	c.loadFirstPage()
 }
@@ -460,9 +493,16 @@ func (c *chatPage) loadDetail(token string) {
 	if c.app == nil || c.app.closed.Load() || token == "" {
 		return
 	}
+	if c.detailLoading && c.currentToken == token {
+		return
+	}
 	c.flushChatDraft()
+	if c.detailCancel != nil {
+		c.detailCancel()
+	}
 	c.detailSeq++
 	seq := c.detailSeq
+	c.detailLoading = true
 	c.currentToken = token
 	c.setChatInputSilently("")
 	_ = c.detailTitle.SetText("私聊会话")
@@ -470,14 +510,17 @@ func (c *chatPage) loadDetail(token string) {
 	c.messagesView.SetMessages(nil)
 	c.sendBtn.SetEnabled(false)
 	c.app.setStatus("正在加载私聊消息…")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	c.detailCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		d, err := c.app.api.GetChat(ctx, token)
 		c.app.runOnUI(func() {
 			if c.app.closed.Load() || seq != c.detailSeq {
 				return
 			}
+			c.detailLoading = false
+			c.detailCancel = nil
 			if err != nil {
 				if errors.Is(err, errClientKeyInvalid) {
 					c.app.handleKeyInvalid()
@@ -554,6 +597,16 @@ func (c *chatPage) applyDetail(d *clientConversationDetail) {
 	}
 	c.detail = d
 	c.currentToken = d.Token
+	c.renderDetail()
+	c.setChatInputSilently(c.chatDraftText(d.Token))
+	c.clearImage()
+}
+
+func (c *chatPage) renderDetail() {
+	d := c.detail
+	if d == nil {
+		return
+	}
 	_ = c.detailTitle.SetText("私聊会话")
 	meta := fmt.Sprintf("会话 %s  ·  消息 %d/%d", shortToken(d.Token), d.MessageCount, d.MaxMessages)
 	if d.IsClosed {
@@ -567,7 +620,6 @@ func (c *chatPage) applyDetail(d *clientConversationDetail) {
 	}
 	_ = c.detailMeta.SetText(meta)
 	c.messagesView.SetMessages(d.Messages)
-	c.setChatInputSilently(c.chatDraftText(d.Token))
 	urls := make([]string, 0)
 	urls = append(urls, c.messagesView.imageOrder...)
 	c.chatImageURLs = urls
@@ -579,8 +631,34 @@ func (c *chatPage) applyDetail(d *clientConversationDetail) {
 	}
 	c.blockBtn.SetEnabled(true)
 	c.deleteBtn.SetEnabled(true)
-	c.clearImage()
 	c.refreshSendEnabled()
+}
+
+// applySentMessage 用发送接口返回的消息与会话摘要就地更新当前会话，避免发送后再整段拉取一次详情。
+func (c *chatPage) applySentMessage(token string, msg *clientChatMessage, conv *clientConversationRef) {
+	d := c.detail
+	if d == nil || c.currentToken != token || msg == nil {
+		return
+	}
+	if conv != nil {
+		d.MessageCount = conv.MessageCount
+		d.MaxMessages = conv.MaxMessages
+		d.IsClosed = conv.IsClosed
+		d.CanSend = conv.CanSend
+	}
+	duplicate := false
+	if msg.ID != 0 {
+		for _, m := range d.Messages {
+			if m.ID == msg.ID {
+				duplicate = true
+				break
+			}
+		}
+	}
+	if !duplicate {
+		d.Messages = append(d.Messages, *msg)
+	}
+	c.renderDetail()
 }
 
 func (c *chatPage) refreshSendEnabled() {
@@ -602,7 +680,12 @@ func (c *chatPage) refreshSendEnabled() {
 
 func (c *chatPage) clearDetail(msg string) {
 	c.flushChatDraft()
+	if c.detailCancel != nil {
+		c.detailCancel()
+		c.detailCancel = nil
+	}
 	c.detailSeq++
+	c.detailLoading = false
 	c.detail = nil
 	c.currentToken = ""
 	if c.detailTitle != nil {
@@ -727,7 +810,7 @@ func (c *chatPage) sendMessage() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		_, conv, err := c.app.api.SendChatMessage(ctx, token, content, imagePath)
+		sent, conv, err := c.app.api.SendChatMessage(ctx, token, content, imagePath)
 		c.app.runOnUI(func() {
 			if c.app.closed.Load() {
 				return
@@ -746,7 +829,7 @@ func (c *chatPage) sendMessage() {
 				c.clearChatDraft(token)
 				c.setChatInputSilently("")
 				c.clearImage()
-				c.loadDetail(token)
+				c.applySentMessage(token, sent, conv)
 			}
 			c.updateItemFromSend(token, conv)
 			c.app.setStatus("消息已发送")

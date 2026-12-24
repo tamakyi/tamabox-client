@@ -10,8 +10,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func testPNGBytes(t *testing.T) []byte {
@@ -93,6 +95,45 @@ func TestLoopbackImageFallbackOnlyForLocalHTTPS(t *testing.T) {
 		if isLoopbackImageHTTPSURL(u) {
 			t.Fatalf("non-local or non-HTTPS URL must not allow fallback: %s", u)
 		}
+	}
+}
+
+func TestImageCacheDeduplicatesConcurrentLoads(t *testing.T) {
+	data := testPNGBytes(t)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		time.Sleep(60 * time.Millisecond)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(data)
+	}))
+	defer srv.Close()
+	url := srv.URL + "/same.png"
+	cache := newImageCacheAt(t.TempDir())
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, err := cache.Load(context.Background(), url)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if !bytes.Equal(got, data) {
+				errs <- os.ErrInvalid
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent load failed: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("concurrent loads should share one request, requests=%d", hits.Load())
 	}
 }
 
