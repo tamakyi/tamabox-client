@@ -62,6 +62,22 @@ func TestLegacyPlaintextKeyMigration(t *testing.T) {
 	if active == nil || active.Token != "tbk_legacy" || active.ID == "" {
 		t.Fatalf("legacy migration failed: %+v", active)
 	}
+	if runtime.GOOS == "windows" {
+		rawAfterLoad, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read migrated key: %v", err)
+		}
+		if !bytes.HasPrefix(rawAfterLoad, []byte(secretMagic)) {
+			t.Fatal("loading legacy plaintext key must immediately migrate it to DPAPI format")
+		}
+		if strings.Contains(string(rawAfterLoad), "tbk_legacy") {
+			t.Fatal("migrated key file must not retain the plaintext token")
+		}
+		again, err := loadProfileStore(path)
+		if err != nil || again.activeProfile() == nil || again.activeProfile().Token != "tbk_legacy" {
+			t.Fatalf("load after automatic migration failed: %+v err=%v", again, err)
+		}
+	}
 	// 通过 manager 重新保存后应升级为加密格式，且仍可读回同一 token。
 	mgr := newProfileManager(path)
 	if err := mgr.AddProfile(&keyFile{Version: 1, Server: "https://box2.example.com", Token: "tbk_new"}); err != nil {

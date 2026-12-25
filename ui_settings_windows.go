@@ -1050,6 +1050,29 @@ func (s *settingsPage) applySettings() {
 	}
 }
 
+// runSettingsWrite 执行一次设置写入；409 冲突时由用户明确选择覆盖或加载最新。
+// write(false) 使用调用方打开页面时读取的摘要；write(true) 才带强制覆盖标志。
+func (s *settingsPage) runSettingsWrite(prefix string, write func(force bool) error) bool {
+	err := write(false)
+	if err == nil {
+		return true
+	}
+	if !isEditConflict(err) {
+		showMessageBox(appTitle, prefix+"："+err.Error())
+		return false
+	}
+	if confirmMessageBox(appTitle, "设置在另一台设备上已更新。\n\n是：用我刚才的修改明确覆盖；\n否：放弃当前修改并加载最新设置。") {
+		if err := write(true); err != nil {
+			showMessageBox(appTitle, prefix+"："+err.Error())
+			return false
+		}
+		return true
+	}
+	s.loadSettings()
+	s.app.setStatus("已加载其他设备的最新设置")
+	return false
+}
+
 func (s *settingsPage) saveProfile() {
 	if s.settings == nil {
 		return
@@ -1066,13 +1089,15 @@ func (s *settingsPage) saveProfile() {
 		"notify_email":     s.notifyCheck.Checked(),
 		"telegram_chat_id": strings.TrimSpace(s.telegramEdit.Text()),
 	}
-	if err := s.app.api.UpdateProfile(context.Background(), payload); err != nil {
-		showMessageBox(appTitle, "保存资料失败："+err.Error())
+	if !s.runSettingsWrite("保存资料失败", func(force bool) error {
+		return s.app.api.UpdateProfile(context.Background(), payload, force)
+	}) {
 		return
 	}
 	if themeSlug != s.settings.Profile.Theme {
-		if err := s.app.api.UpdateTheme(context.Background(), themeSlug); err != nil {
-			showMessageBox(appTitle, "保存主题失败："+err.Error())
+		if !s.runSettingsWrite("保存主题失败", func(force bool) error {
+			return s.app.api.UpdateTheme(context.Background(), themeSlug, force)
+		}) {
 			return
 		}
 	}
@@ -1087,8 +1112,9 @@ func (s *settingsPage) saveChat() {
 		showMessageBox(appTitle, "请输入有效的数字。")
 		return
 	}
-	if err := s.app.api.UpdateChatSettings(context.Background(), maxN, dailyN); err != nil {
-		showMessageBox(appTitle, "保存私聊设置失败："+err.Error())
+	if !s.runSettingsWrite("保存私聊设置失败", func(force bool) error {
+		return s.app.api.UpdateChatSettings(context.Background(), maxN, dailyN, force)
+	}) {
 		return
 	}
 	s.loadSettings()
@@ -1386,26 +1412,39 @@ func (s *settingsPage) saveFeature() {
 		}
 		payload["quota_limit"] = n
 	}
-	s.saveFeatBtn.SetEnabled(false)
-	go func() {
-		err := s.app.api.UpdateFeature(context.Background(), payload)
-		s.app.runOnUI(func() {
-			if s.app.closed.Load() {
-				return
-			}
-			s.saveFeatBtn.SetEnabled(true)
-			if err != nil {
-				if errors.Is(err, errClientKeyInvalid) {
-					s.app.handleKeyInvalid()
+	var runFeature func(force bool)
+	runFeature = func(force bool) {
+		s.saveFeatBtn.SetEnabled(false)
+		go func() {
+			err := s.app.api.UpdateFeature(context.Background(), payload, force)
+			s.app.runOnUI(func() {
+				if s.app.closed.Load() {
 					return
 				}
-				showMessageBox(appTitle, "保存功能设置失败："+err.Error())
-				return
-			}
-			s.loadSettings()
-			_ = s.featStatus.SetText("功能设置已保存")
-		})
-	}()
+				s.saveFeatBtn.SetEnabled(true)
+				if err != nil {
+					if errors.Is(err, errClientKeyInvalid) {
+						s.app.handleKeyInvalid()
+						return
+					}
+					if isEditConflict(err) {
+						if confirmMessageBox(appTitle, "功能设置在另一台设备上已更新。\n\n是：用我刚才的修改明确覆盖；\n否：放弃当前修改并加载最新设置。") {
+							runFeature(true)
+							return
+						}
+						s.loadSettings()
+						s.app.setStatus("已加载其他设备的最新设置")
+						return
+					}
+					showMessageBox(appTitle, "保存功能设置失败："+err.Error())
+					return
+				}
+				s.loadSettings()
+				_ = s.featStatus.SetText("功能设置已保存")
+			})
+		}()
+	}
+	runFeature(false)
 }
 
 func (s *settingsPage) resetFeatureQuota() {
@@ -1466,6 +1505,10 @@ func (s *settingsPage) exportLocalBackup() {
 			if err == nil {
 				err = os.WriteFile(path, raw, 0o600)
 			}
+			if err == nil {
+				// Windows 下 0600 不等于 DACL 收权：至少把备份文件 ACL 收紧到当前用户。
+				restrictFileACL(path)
+			}
 		}
 		s.app.runOnUI(func() {
 			if s.app.closed.Load() {
@@ -1483,6 +1526,17 @@ func (s *settingsPage) exportLocalBackup() {
 				return
 			}
 			summary := fmt.Sprintf("%d 个提问、%d 个私聊、%d 个投票", len(b.Questions), len(b.Chats), len(b.Votes))
+			if b.Incomplete || len(b.Missing) > 0 {
+				missing := b.Missing
+				if len(missing) == 0 {
+					missing = []string{"部分投票结果 CSV 未能导出"}
+				}
+				// 文件里已写入已完成的部分（incomplete/missing 字段同时标记），但绝不能当成成功。
+				_ = s.backupStatus.SetText(fmt.Sprintf("备份不完整：%s，缺失 %d 项（%s）", summary, len(missing), filepath.Base(path)))
+				s.app.setStatus("本地备份导出不完整")
+				showMessageBox(appTitle, "本地备份已导出，但不完整：\n"+path+"\n\n已包含 "+summary+"。\n\n缺失项：\n- "+strings.Join(missing, "\n- ")+"\n\n备份中有提问与私聊原文，请妥善保管；请稍后重试导出以补齐缺失项。")
+				return
+			}
 			_ = s.backupStatus.SetText(fmt.Sprintf("已导出 %s 到 %s", summary, filepath.Base(path)))
 			s.app.setStatus("本地备份导出完成")
 			showMessageBox(appTitle, "本地备份已导出：\n"+path+"\n\n包含 "+summary+"。\n备份中有提问与私聊原文，请妥善保管。")
@@ -1491,8 +1545,9 @@ func (s *settingsPage) exportLocalBackup() {
 }
 
 func (s *settingsPage) savePagePassword() {
-	if err := s.app.api.UpdatePagePassword(context.Background(), s.pagePwdEdit.Text()); err != nil {
-		showMessageBox(appTitle, "更新页面密码失败："+err.Error())
+	if !s.runSettingsWrite("更新页面密码失败", func(force bool) error {
+		return s.app.api.UpdatePagePassword(context.Background(), s.pagePwdEdit.Text(), force)
+	}) {
 		return
 	}
 	s.loadSettings()
@@ -1500,8 +1555,9 @@ func (s *settingsPage) savePagePassword() {
 }
 
 func (s *settingsPage) saveAskPassword() {
-	if err := s.app.api.UpdateAskPassword(context.Background(), s.askPwdEdit.Text()); err != nil {
-		showMessageBox(appTitle, "更新提问密码失败："+err.Error())
+	if !s.runSettingsWrite("更新提问密码失败", func(force bool) error {
+		return s.app.api.UpdateAskPassword(context.Background(), s.askPwdEdit.Text(), force)
+	}) {
 		return
 	}
 	s.loadSettings()
@@ -1510,17 +1566,18 @@ func (s *settingsPage) saveAskPassword() {
 
 func (s *settingsPage) saveHarassment() {
 	want := s.harassCheck.Checked()
-	if err := s.app.api.UpdateHarassment(context.Background(), want); err != nil {
-		s.harassCheck.SetChecked(!want)
-		showMessageBox(appTitle, "保存防骚扰设置失败："+err.Error())
+	if !s.runSettingsWrite("保存防骚扰设置失败", func(force bool) error {
+		return s.app.api.UpdateHarassment(context.Background(), want, force)
+	}) {
 		return
 	}
 	_ = s.securityStatus.SetText("防骚扰设置已保存")
 }
 
 func (s *settingsPage) saveBlockWords() {
-	if err := s.app.api.UpdateBlockWords(context.Background(), s.blockWordsEdit.Text()); err != nil {
-		showMessageBox(appTitle, "保存屏蔽词失败："+err.Error())
+	if !s.runSettingsWrite("保存屏蔽词失败", func(force bool) error {
+		return s.app.api.UpdateBlockWords(context.Background(), s.blockWordsEdit.Text(), force)
+	}) {
 		return
 	}
 	s.loadSettings()
@@ -1529,8 +1586,9 @@ func (s *settingsPage) saveBlockWords() {
 
 func (s *settingsPage) saveStrictness() {
 	strict := []string{"lax", "standard", "strict"}[s.strictSeg.CurrentIndex()]
-	if err := s.app.api.UpdateModerationStrictness(context.Background(), strict); err != nil {
-		showMessageBox(appTitle, "保存审核严格度失败："+err.Error())
+	if !s.runSettingsWrite("保存审核严格度失败", func(force bool) error {
+		return s.app.api.UpdateModerationStrictness(context.Background(), strict, force)
+	}) {
 		return
 	}
 	s.loadSettings()
@@ -1538,8 +1596,9 @@ func (s *settingsPage) saveStrictness() {
 }
 
 func (s *settingsPage) saveTags() {
-	if err := s.app.api.UpdateTags(context.Background(), s.tagsEdit.Text(), s.showHomeCheck.Checked()); err != nil {
-		showMessageBox(appTitle, "保存标签失败："+err.Error())
+	if !s.runSettingsWrite("保存标签失败", func(force bool) error {
+		return s.app.api.UpdateTags(context.Background(), s.tagsEdit.Text(), s.showHomeCheck.Checked(), force)
+	}) {
 		return
 	}
 	s.loadSettings()
@@ -1711,6 +1770,9 @@ func (s *settingsPage) createKey() {
 		showMessageBox(appTitle, "写入密钥文件失败："+err.Error())
 		return
 	}
+	// 导出的 .tbkey 需要保持明文以便其他端/设备导入（DPAPI 加密会失去可移植性），
+	// 但 Windows 下必须额外收紧 DACL，只保留当前用户访问。
+	restrictFileACL(dlg.FilePath)
 	showMessageBox(appTitle, "新密钥已保存到：\n"+dlg.FilePath+"\n请妥善保管，导入后删除该文件。")
 	s.loadKeys()
 }

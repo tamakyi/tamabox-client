@@ -71,13 +71,13 @@ go build -o tamabox-client.exe .
 发布版建议隐藏控制台窗口并注入版本号：
 
 ```bash
-go build -ldflags "-H windowsgui -X main.clientVersion=1.0.5.4" -o tamabox-client.exe .
+go build -ldflags "-H windowsgui -X main.clientVersion=1.0.5.5" -o tamabox-client.exe .
 ```
 
 在 Linux/macOS 上可直接交叉编译 Windows 版（`CGO_ENABLED=0`）：
 
 ```bash
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-H windowsgui -X main.clientVersion=1.0.5.4" -o tamabox-client.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-H windowsgui -X main.clientVersion=1.0.5.5" -o tamabox-client.exe .
 ```
 
 图标资源通过 `app.rc` / `rsrc_windows_amd64.syso` 嵌入；重新生成图标后需同步更新 `.syso`，否则发布包仍是旧图标。

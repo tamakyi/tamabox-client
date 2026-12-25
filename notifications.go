@@ -23,11 +23,17 @@ const (
 	sseReconnectMax  = 60 * time.Second
 	// profileWatchInterval 检测用户切换站点的间隔；不依赖服务端心跳即可重连。
 	profileWatchInterval = 5 * time.Second
+	// sseIdleTimeout 连续 3 个服务端心跳（25s）周期没有任何字节即判定半开连接，
+	// 主动关闭并走轮询/重连退避。任何注释/数据字节都会重置该计时。
+	sseIdleTimeout = 75 * time.Second
 )
 
 // errClientKeyInvalid 表示服务端明确判定当前设备密钥失效（401）。
 // 与普通网络错误区分：只有它能触发本地密钥重置，避免一次网络抖动误删用户密钥。
 var errClientKeyInvalid = errors.New("客户端密钥已失效或已撤销")
+
+// errSSEIdleTimeout 表示 SSE 连接在超时窗口内没有收到任何字节（半开连接）。
+var errSSEIdleTimeout = errors.New("SSE 心跳超时")
 
 // sseHTTP 是 SSE 长连接专用 client：不能设 Client.Timeout，否则长连接被整体超时切断。
 // 仅用 ResponseHeaderTimeout 限制握手阶段，读取阶段由 context 取消控制。
@@ -85,6 +91,7 @@ type notificationPoller struct {
 	pollInterval  time.Duration
 	reconnectBase time.Duration
 	reconnectMax  time.Duration
+	idleTimeout   time.Duration
 
 	// onInvalidKey 在当前激活密钥被服务端撤销并清理后触发，供原生界面重新加载或回到登录页。
 	onInvalidKey func()
@@ -234,24 +241,30 @@ func (p *notificationPoller) watchProfile(ctx context.Context, cancel context.Ca
 // runSSESession 维持单个 profile 的 SSE 会话，直到连接结束、出错或被取消。
 func (p *notificationPoller) runSSESession(ctx context.Context, key *keyFile, profileKey string) error {
 	st, known := p.getState(profileKey)
-	var lastID uint
-	if known && st.initialized {
-		lastID = st.lastID
+	// 先建立基线，再带 Last-Event-ID 建 SSE：建连前/基线请求后到达的新提问
+	// 由服务端 after=基线ID 补发；基线失败则不建 SSE，走降级轮询重新建立。
+	// 显式 Last-Event-ID: 0 也补发，覆盖「空基线 -> 第一道提问」竞态。
+	if !known || !st.initialized {
+		if err := p.baseline(key, profileKey); err != nil {
+			return err
+		}
+		st, known = p.getState(profileKey)
+		if !known || !st.initialized {
+			return errors.New("通知基线未建立")
+		}
 	}
+	lastID := st.lastID
 	resp, err := openNotificationStream(ctx, key.Server, key.Token, lastID)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 
-	// SSE 首连接服务端不推历史，先跑一次基线轮询，避免启动即弹一堆旧通知。
-	if !known || !st.initialized {
-		p.baseline(key, profileKey)
+	timeout := p.idleTimeout
+	if timeout <= 0 {
+		timeout = sseIdleTimeout
 	}
-
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 4096), 1<<20)
-	return iterSSEFrames(scanner, func(frame sseFrame) {
+	return iterSSEFramesWithIdleTimeout(ctx, resp.Body, timeout, func(frame sseFrame) {
 		if ctx.Err() != nil || p.isStopped() {
 			return
 		}
@@ -344,14 +357,19 @@ func (p *notificationPoller) pollOnce() {
 	}
 }
 
-// baseline 强制跑一次不带 after 的基线请求。
-func (p *notificationPoller) baseline(key *keyFile, profileKey string) {
+// baseline 强制跑一次不带 after 的基线请求；失败返回错误，不得用未初始化的 0 当基线。
+func (p *notificationPoller) baseline(key *keyFile, profileKey string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	summary, err := pollClientNotifications(ctx, key.Server, key.Token, nil)
-	if err == nil && summary != nil {
-		p.setState(profileKey, notificationState{initialized: true, lastID: summary.LatestID})
+	if err != nil {
+		return err
 	}
+	if summary == nil {
+		return errors.New("通知基线响应为空")
+	}
+	p.setState(profileKey, notificationState{initialized: true, lastID: summary.LatestID})
+	return nil
 }
 
 // notifyAndAdvance 弹桌面通知并把基线推进到最新 ID。轮询与 SSE 共用。
@@ -446,9 +464,9 @@ func openNotificationStream(ctx context.Context, server, token string, lastID ui
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "text/event-stream")
-	if lastID > 0 {
-		req.Header.Set("Last-Event-ID", strconv.FormatUint(uint64(lastID), 10))
-	}
+	// 基线建立后即使为 0 也显式发送：服务端用它补发「空基线后、订阅前」
+	// 到达的第一道提问；不会让首连接把历史提问当新通知弹出。
+	req.Header.Set("Last-Event-ID", strconv.FormatUint(uint64(lastID), 10))
 	setClientHeaders(req)
 	resp, err := sseHTTP.Do(req)
 	if err != nil {
@@ -495,6 +513,82 @@ func iterSSEFrames(scanner *bufio.Scanner, emit func(sseFrame)) error {
 		}
 	}
 	return scanner.Err()
+}
+
+// sseActivityReader 把任意一次 Read 返回的字节（包括 ": keepalive" 心跳）上报给 watchdog。
+type sseActivityReader struct {
+	r        io.Reader
+	activity chan<- struct{}
+}
+
+func (r *sseActivityReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		select {
+		case r.activity <- struct{}{}:
+		default:
+		}
+	}
+	return n, err
+}
+
+// iterSSEFramesWithIdleTimeout 在读取协程之外做空闲计时；一旦超过 idle 没收到
+// 任何字节（含心跳注释），关闭 body 解除阻塞并返回 errSSEIdleTimeout。
+func iterSSEFramesWithIdleTimeout(ctx context.Context, body io.ReadCloser, idle time.Duration, emit func(sseFrame)) error {
+	if idle <= 0 {
+		idle = sseIdleTimeout
+	}
+	activity := make(chan struct{}, 1)
+	frames := make(chan sseFrame, 32)
+	framesDone := make(chan struct{})
+	errCh := make(chan error, 1)
+	readCtx, cancelRead := context.WithCancel(ctx)
+	go func() {
+		defer close(framesDone)
+		scanner := bufio.NewScanner(&sseActivityReader{r: body, activity: activity})
+		scanner.Buffer(make([]byte, 0, 4096), 1<<20)
+		errCh <- iterSSEFrames(scanner, func(frame sseFrame) {
+			select {
+			case frames <- frame:
+			case <-readCtx.Done():
+			}
+		})
+	}()
+	defer func() {
+		cancelRead()
+		_ = body.Close()
+		<-framesDone
+	}()
+
+	timer := time.NewTimer(idle)
+	defer timer.Stop()
+	resetTimer := func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(idle)
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-activity:
+			resetTimer()
+		case frame := <-frames:
+			resetTimer()
+			emit(frame)
+		case err := <-errCh:
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		case <-timer.C:
+			return errSSEIdleTimeout
+		}
+	}
 }
 
 func pollClientNotifications(ctx context.Context, server, token string, after *uint) (*clientNotificationSummary, error) {

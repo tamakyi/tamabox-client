@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,6 +24,15 @@ import (
 type apiError struct {
 	Status  int
 	Message string
+	// 并发编辑冲突：服务端返回 HTTP 409 + conflict:true；Revision 是当前最新摘要。
+	// Code 为 "edit_conflict"（版本不匹配）或 "revision_required"（旧客户端/未先读取）。
+	Conflict bool
+	Code     string
+	Revision string
+	// VoteID/DraftSaved 来自投票“创建并发布/更新并发布”校验失败（400/403）的响应体：
+	// 服务端可能已经落库草稿并返回 {vote_id, draft_saved:true, error/message}。
+	VoteID     uint
+	DraftSaved bool
 }
 
 func (e *apiError) Error() string {
@@ -35,10 +45,159 @@ func (e *apiError) Error() string {
 	return "请求失败"
 }
 
+// voteDraftSavedError 表示“创建/更新并发布”被服务端以 400/403 拒绝，但响应明确声明
+// 草稿已保存（draft_saved:true，可能带 vote_id）。这是可识别的部分成功：调用方应转为
+// 草稿态并刷新列表，提示“草稿已保存，但发布校验未通过”，而不是当作普通失败让用户重试。
+// Unwrap 到 *apiError，普通错误分类（状态码/服务端文案）仍然可用。
+type voteDraftSavedError struct {
+	VoteID uint
+	Cause  *apiError
+}
+
+func (e *voteDraftSavedError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Cause != nil {
+		if msg := strings.TrimSpace(e.Cause.Message); msg != "" {
+			return msg
+		}
+	}
+	return "草稿已保存，但发布校验未通过"
+}
+
+func (e *voteDraftSavedError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
+}
+
+// voteDetailFromDraftError 把 400/403 且 draft_saved:true 的响应转成可识别的部分成功结果：
+// 返回带有 vote_id/草稿状态的 Vote 对象和 *voteDraftSavedError；其余错误原样返回（不吞普通失败）。
+func voteDetailFromDraftError(err error, fallbackID uint) (*clientVoteDetail, error) {
+	var ae *apiError
+	if !errors.As(err, &ae) || ae == nil {
+		return nil, err
+	}
+	if !ae.DraftSaved || (ae.Status != http.StatusBadRequest && ae.Status != http.StatusForbidden) {
+		return nil, err
+	}
+	id := ae.VoteID
+	if id == 0 {
+		id = fallbackID
+	}
+	out := &clientVoteDetail{Vote: clientVoteSummary{ID: id, Status: "draft", EffectiveStatus: "draft"}}
+	normalizeVoteDetail(out)
+	return out, &voteDraftSavedError{VoteID: id, Cause: ae}
+}
+
 type clientAPI struct {
 	server string
 	token  string
 	hc     *http.Client
+
+	editMu    sync.Mutex
+	revisions map[string]string
+}
+
+const (
+	// maxRateLimitRetries GET 遇到 429 时的最大重试次数（不重试 POST 等可能产生副作用的请求）。
+	maxRateLimitRetries = 4
+	// maxRateLimitWait 单次 Retry-After 等待上限；超过则明确报错而不是盲目等待/提前重试。
+	maxRateLimitWait = 60 * time.Second
+)
+
+// rateLimitRetryBaseDelay 无 Retry-After 时的安全指数退避基数；单测可缩短。
+var rateLimitRetryBaseDelay = 500 * time.Millisecond
+
+// rateLimitRetryError 表示 429 后按 Retry-After 等待不可行（超上限）或等待过程中被取消。
+type rateLimitRetryError struct{ msg string }
+
+func (e *rateLimitRetryError) Error() string { return e.msg }
+
+// parseRetryAfter 解析 Retry-After（整数秒或 HTTP-date）；格式无效/缺失返回 ok=false 由调用方安全退避。
+func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, false
+	}
+	if secs, err := strconv.Atoi(raw); err == nil {
+		if secs < 0 {
+			secs = 0
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	if t, err := http.ParseTime(raw); err == nil {
+		d := t.Sub(now)
+		if d < 0 {
+			d = 0
+		}
+		return d, true
+	}
+	return 0, false
+}
+
+func rateLimitBackoff(attempt int) time.Duration {
+	d := rateLimitRetryBaseDelay
+	for i := 0; i < attempt; i++ {
+		d *= 2
+		if d > 8*time.Second {
+			d = 8 * time.Second
+			break
+		}
+	}
+	if d <= 0 {
+		d = 500 * time.Millisecond
+	}
+	return d
+}
+
+// waitRateLimitRetry 在 429 后等待：优先遵守 Retry-After，缺失/无效时安全指数退避；
+// 等待超过上限或 ctx 取消时返回明确错误（绝不提前重试）。
+func waitRateLimitRetry(ctx context.Context, retryAfterHeader string, attempt int) error {
+	delay, ok := parseRetryAfter(retryAfterHeader, time.Now())
+	if !ok {
+		delay = rateLimitBackoff(attempt)
+	}
+	if delay > maxRateLimitWait {
+		return &rateLimitRetryError{msg: fmt.Sprintf("站点限流（HTTP 429），要求等待 %s，超过自动重试上限 %s", delay.Round(time.Second), maxRateLimitWait)}
+	}
+	if delay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// doGETWithRateLimitRetry 只对幂等的 GET 请求做有限次 429 重试；POST 等请求绝不能走这里。
+// 返回最终响应（最后一次 429 时由调用方生成明确的限流错误）。
+func (c *clientAPI) doGETWithRateLimitRetry(ctx context.Context, req *http.Request) (*http.Response, error) {
+	for attempt := 0; ; attempt++ {
+		resp, err := c.hc.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusTooManyRequests || attempt >= maxRateLimitRetries {
+			return resp, nil
+		}
+		waitErr := waitRateLimitRetry(ctx, resp.Header.Get("Retry-After"), attempt)
+		if waitErr != nil {
+			_ = resp.Body.Close()
+			return nil, waitErr
+		}
+		_ = resp.Body.Close()
+	}
+}
+
+func rateLimitExhaustedMessage(prefix string) string {
+	return fmt.Sprintf("%s站点限流（HTTP 429），已重试 %d 次仍失败", prefix, maxRateLimitRetries)
 }
 
 func newClientAPI(key *keyFile) *clientAPI {
@@ -49,7 +208,55 @@ func newClientAPI(key *keyFile) *clientAPI {
 	}
 }
 
+func (c *clientAPI) rememberRevision(key, rev string) {
+	rev = strings.TrimSpace(rev)
+	if rev == "" {
+		return
+	}
+	c.editMu.Lock()
+	if c.revisions == nil {
+		c.revisions = map[string]string{}
+	}
+	c.revisions[key] = rev
+	c.editMu.Unlock()
+}
+
+func (c *clientAPI) cachedRevision(key string) string {
+	c.editMu.Lock()
+	defer c.editMu.Unlock()
+	return c.revisions[key]
+}
+
+func (c *clientAPI) rememberQuestionRevisions(d *clientQuestionDetail) {
+	if d == nil {
+		return
+	}
+	c.rememberRevision(fmt.Sprintf("answer:%d", d.ID), d.AnswerRevision)
+	for i := range d.FollowUps {
+		fu := &d.FollowUps[i]
+		c.rememberRevision(fmt.Sprintf("followup:%d:%d", d.ID, fu.ID), fu.Revision)
+	}
+}
+
+func editForce(force []bool) bool { return len(force) > 0 && force[0] }
+
+// isEditConflict 判断错误是否为服务端并发编辑 409。
+func isEditConflict(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae != nil && ae.Conflict && ae.Status == http.StatusConflict
+}
+
+type editRequest struct {
+	revision string
+	force    bool
+	cacheKey string
+}
+
 func (c *clientAPI) request(ctx context.Context, method, path string, query url.Values, body io.Reader, contentType string, out interface{}) error {
+	return c.requestWithEdit(ctx, method, path, query, body, contentType, out, editRequest{})
+}
+
+func (c *clientAPI) requestWithEdit(ctx context.Context, method, path string, query url.Values, body io.Reader, contentType string, out interface{}, edit editRequest) error {
 	u := c.server + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -64,11 +271,27 @@ func (c *clientAPI) request(ctx context.Context, method, path string, query url.
 		req.Header.Set("Content-Type", contentType)
 	}
 	setClientHeaders(req)
+	if edit.revision != "" {
+		req.Header.Set("X-Edit-Revision", edit.revision)
+	}
+	if edit.force {
+		req.Header.Set("X-Edit-Force", "1")
+	}
 
-	resp, err := c.hc.Do(req)
+	var resp *http.Response
+	if method == http.MethodGet {
+		resp, err = c.doGETWithRateLimitRetry(ctx, req)
+	} else {
+		// 非 GET（尤其是 POST）绝不自动重放，避免重复创建/修改服务端数据。
+		resp, err = c.hc.Do(req)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return errors.New("请求超时，请稍后重试")
+		}
+		var rl *rateLimitRetryError
+		if errors.As(err, &rl) {
+			return rl
 		}
 		return errors.New("网络不可用或站点无法访问")
 	}
@@ -80,17 +303,48 @@ func (c *clientAPI) request(ctx context.Context, method, path string, query url.
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var payload struct {
-			Error   string `json:"error"`
-			Message string `json:"message"`
+			Error      string `json:"error"`
+			Message    string `json:"message"`
+			VoteID     uint   `json:"vote_id"`
+			DraftSaved bool   `json:"draft_saved"`
+			Conflict   bool   `json:"conflict"`
+			Code       string `json:"code"`
+			Revision   string `json:"revision"`
 		}
-		if json.Unmarshal(raw, &payload) == nil {
+		parsed := json.Unmarshal(raw, &payload) == nil
+		if resp.StatusCode == http.StatusTooManyRequests && method == http.MethodGet {
+			msg := rateLimitExhaustedMessage("")
+			if parsed {
+				if s := strings.TrimSpace(payload.Error); s != "" {
+					msg += "：" + s
+				} else if s := strings.TrimSpace(payload.Message); s != "" {
+					msg += "：" + s
+				}
+			}
+			return &apiError{Status: resp.StatusCode, Message: msg}
+		}
+		if parsed {
+			if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusForbidden {
+				ae := &apiError{Status: resp.StatusCode, VoteID: payload.VoteID, DraftSaved: payload.DraftSaved, Conflict: payload.Conflict, Code: payload.Code, Revision: payload.Revision}
+				switch {
+				case strings.TrimSpace(payload.Error) != "":
+					ae.Message = payload.Error
+					return ae
+				case strings.TrimSpace(payload.Message) != "":
+					ae.Message = payload.Message
+					return ae
+				case payload.DraftSaved || payload.VoteID != 0:
+					ae.Message = fmt.Sprintf("站点返回 HTTP %d", resp.StatusCode)
+					return ae
+				}
+			}
 			if strings.TrimSpace(payload.Error) != "" {
-				return &apiError{Status: resp.StatusCode, Message: payload.Error}
+				return &apiError{Status: resp.StatusCode, Message: payload.Error, Conflict: payload.Conflict, Code: payload.Code, Revision: payload.Revision}
 			}
 			// 公开 AJAX 接口（例如 /api/v1/explore）沿用 code/message 错误体，
 			// 原生 /api/v1/client/** 使用 error；两者都透传服务端给用户看的文案。
 			if strings.TrimSpace(payload.Message) != "" {
-				return &apiError{Status: resp.StatusCode, Message: payload.Message}
+				return &apiError{Status: resp.StatusCode, Message: payload.Message, Conflict: payload.Conflict, Code: payload.Code, Revision: payload.Revision}
 			}
 		}
 		return &apiError{Status: resp.StatusCode, Message: fmt.Sprintf("站点返回 HTTP %d", resp.StatusCode)}
@@ -100,10 +354,22 @@ func (c *clientAPI) request(ctx context.Context, method, path string, query url.
 			return errors.New("站点返回的数据格式无效")
 		}
 	}
+	if edit.cacheKey != "" {
+		var envelope struct {
+			Revision string `json:"revision"`
+		}
+		if json.Unmarshal(raw, &envelope) == nil && envelope.Revision != "" {
+			c.rememberRevision(edit.cacheKey, envelope.Revision)
+		}
+	}
 	return nil
 }
 
-func (c *clientAPI) doJSON(ctx context.Context, method, path string, query url.Values, payload interface{}, out interface{}) error {
+func (c *clientAPI) doJSON(ctx context.Context, method, path string, query url.Values, payload interface{}, out interface{}, edits ...editRequest) error {
+	var edit editRequest
+	if len(edits) > 0 {
+		edit = edits[0]
+	}
 	var body io.Reader
 	contentType := ""
 	if payload != nil {
@@ -114,14 +380,18 @@ func (c *clientAPI) doJSON(ctx context.Context, method, path string, query url.V
 		body = bytes.NewReader(raw)
 		contentType = "application/json"
 	}
-	return c.request(ctx, method, path, query, body, contentType, out)
+	return c.requestWithEdit(ctx, method, path, query, body, contentType, out, edit)
 }
 
 func (c *clientAPI) doAction(ctx context.Context, path string, out interface{}) error {
 	return c.request(ctx, http.MethodPost, path, nil, nil, "", out)
 }
 
-func (c *clientAPI) doMultipart(ctx context.Context, method, path string, fields map[string]string, fileField, filePath string, out interface{}) error {
+func (c *clientAPI) doMultipart(ctx context.Context, method, path string, fields map[string]string, fileField, filePath string, out interface{}, edits ...editRequest) error {
+	var edit editRequest
+	if len(edits) > 0 {
+		edit = edits[0]
+	}
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	for k, v := range fields {
@@ -148,7 +418,7 @@ func (c *clientAPI) doMultipart(ctx context.Context, method, path string, fields
 	if err := mw.Close(); err != nil {
 		return errors.New("请求数据编码失败")
 	}
-	return c.request(ctx, method, path, nil, &buf, mw.FormDataContentType(), out)
+	return c.requestWithEdit(ctx, method, path, nil, &buf, mw.FormDataContentType(), out, edit)
 }
 
 // ---- profile ----
@@ -229,25 +499,27 @@ type clientFollowUpItem struct {
 	ID        uint      `json:"id"`
 	Content   string    `json:"content"`
 	Answer    string    `json:"answer"`
+	Revision  string    `json:"revision"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
 type clientQuestionDetail struct {
-	ID            uint                 `json:"id"`
-	Content       string               `json:"content"`
-	Answer        string               `json:"answer"`
-	IsAnswered    bool                 `json:"is_answered"`
-	IsRead        bool                 `json:"is_read"`
-	IsPrivate     bool                 `json:"is_private"`
-	IsPinned      bool                 `json:"is_pinned"`
-	ReportCount   int64                `json:"report_count"`
-	CreatedAt     time.Time            `json:"created_at"`
-	AnsweredAt    *time.Time           `json:"answered_at"`
-	AskImages     []string             `json:"ask_images"`
-	AnswerImages  []string             `json:"answer_images"`
-	FollowUps     []clientFollowUpItem `json:"follow_ups"`
-	FollowUpLimit int                  `json:"follow_up_limit"`
-	NextUnreadID  uint                 `json:"next_unread_id"`
+	ID             uint                 `json:"id"`
+	Content        string               `json:"content"`
+	Answer         string               `json:"answer"`
+	AnswerRevision string               `json:"answer_revision"`
+	IsAnswered     bool                 `json:"is_answered"`
+	IsRead         bool                 `json:"is_read"`
+	IsPrivate      bool                 `json:"is_private"`
+	IsPinned       bool                 `json:"is_pinned"`
+	ReportCount    int64                `json:"report_count"`
+	CreatedAt      time.Time            `json:"created_at"`
+	AnsweredAt     *time.Time           `json:"answered_at"`
+	AskImages      []string             `json:"ask_images"`
+	AnswerImages   []string             `json:"answer_images"`
+	FollowUps      []clientFollowUpItem `json:"follow_ups"`
+	FollowUpLimit  int                  `json:"follow_up_limit"`
+	NextUnreadID   uint                 `json:"next_unread_id"`
 }
 
 type clientQuestionDetailResponse struct {
@@ -309,6 +581,7 @@ func (c *clientAPI) GetQuestion(ctx context.Context, id uint) (*clientQuestionDe
 		return nil, err
 	}
 	normalizeQuestionDetail(&out)
+	c.rememberQuestionRevisions(&out)
 	return &out, nil
 }
 
@@ -327,29 +600,57 @@ func normalizeQuestionDetail(d *clientQuestionDetail) {
 	}
 }
 
-func (c *clientAPI) AnswerQuestion(ctx context.Context, id uint, answer, imagePath string) (string, *clientQuestionDetail, error) {
+func (c *clientAPI) ensureRevision(ctx context.Context, key string, fetch func(context.Context) error) (string, error) {
+	if rev := c.cachedRevision(key); rev != "" {
+		return rev, nil
+	}
+	if fetch != nil {
+		if err := fetch(ctx); err != nil {
+			return "", err
+		}
+	}
+	return c.cachedRevision(key), nil
+}
+
+func (c *clientAPI) AnswerQuestion(ctx context.Context, id uint, answer, imagePath string, force ...bool) (string, *clientQuestionDetail, error) {
 	path := fmt.Sprintf("/api/v1/client/questions/%d/answer", id)
 	var out clientQuestionDetailResponse
-	var err error
+	rev, err := c.ensureRevision(ctx, fmt.Sprintf("answer:%d", id), func(ctx context.Context) error {
+		_, err := c.GetQuestion(ctx, id)
+		return err
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	edit := editRequest{revision: rev, force: editForce(force)}
 	if imagePath != "" {
-		err = c.doMultipart(ctx, http.MethodPost, path, map[string]string{"answer": answer}, "image", imagePath, &out)
+		err = c.doMultipart(ctx, http.MethodPost, path, map[string]string{"answer": answer}, "image", imagePath, &out, edit)
 	} else {
-		err = c.doJSON(ctx, http.MethodPost, path, nil, map[string]string{"answer": answer}, &out)
+		err = c.doJSON(ctx, http.MethodPost, path, nil, map[string]string{"answer": answer}, &out, edit)
 	}
 	if err != nil {
 		return "", nil, err
 	}
 	normalizeQuestionDetail(&out.Question)
+	c.rememberQuestionRevisions(&out.Question)
 	return out.Message, &out.Question, nil
 }
 
-func (c *clientAPI) AnswerFollowUp(ctx context.Context, questionID, followUpID uint, answer string) (string, *clientQuestionDetail, error) {
+func (c *clientAPI) AnswerFollowUp(ctx context.Context, questionID, followUpID uint, answer string, force ...bool) (string, *clientQuestionDetail, error) {
 	path := fmt.Sprintf("/api/v1/client/questions/%d/follow-ups/%d/answer", questionID, followUpID)
 	var out clientQuestionDetailResponse
-	if err := c.doJSON(ctx, http.MethodPost, path, nil, map[string]string{"answer": answer}, &out); err != nil {
+	rev, err := c.ensureRevision(ctx, fmt.Sprintf("followup:%d:%d", questionID, followUpID), func(ctx context.Context) error {
+		_, err := c.GetQuestion(ctx, questionID)
+		return err
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	if err := c.doJSON(ctx, http.MethodPost, path, nil, map[string]string{"answer": answer}, &out, editRequest{revision: rev, force: editForce(force)}); err != nil {
 		return "", nil, err
 	}
 	normalizeQuestionDetail(&out.Question)
+	c.rememberQuestionRevisions(&out.Question)
 	return out.Message, &out.Question, nil
 }
 
@@ -632,6 +933,7 @@ type clientKeyPolicyView struct {
 }
 
 type clientSettings struct {
+	Revision        string                           `json:"revision"`
 	User            clientSettingsUser               `json:"user"`
 	Profile         clientSettingsProfile            `json:"profile"`
 	Security        clientSettingsSecurity           `json:"security"`
@@ -672,11 +974,30 @@ func (c *clientAPI) GetSettings(ctx context.Context) (*clientSettings, error) {
 	if out.Features == nil {
 		out.Features = map[string]clientFeatureSettings{}
 	}
+	c.rememberRevision("settings", out.Revision)
 	return &out, nil
 }
 
-func (c *clientAPI) UpdateProfile(ctx context.Context, payload map[string]interface{}) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/profile", nil, payload, nil)
+func (c *clientAPI) settingsEdit(ctx context.Context, force []bool) (editRequest, error) {
+	rev, err := c.ensureRevision(ctx, "settings", func(ctx context.Context) error {
+		_, err := c.GetSettings(ctx)
+		return err
+	})
+	if err != nil {
+		return editRequest{}, err
+	}
+	return editRequest{revision: rev, force: editForce(force), cacheKey: "settings"}, nil
+}
+
+func (c *clientAPI) UpdateProfile(ctx context.Context, payload map[string]interface{}, force ...bool) error {
+	edit, err := c.settingsEdit(ctx, force)
+	if err != nil {
+		return err
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/profile", nil, payload, nil, edit); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (c *clientAPI) ChangePassword(ctx context.Context, oldPassword, newPassword, code string) error {
@@ -685,46 +1006,109 @@ func (c *clientAPI) ChangePassword(ctx context.Context, oldPassword, newPassword
 	}, nil)
 }
 
-func (c *clientAPI) UpdateTheme(ctx context.Context, slug string) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/theme", nil, map[string]string{"theme": slug}, nil)
+func (c *clientAPI) UpdateTheme(ctx context.Context, slug string, force ...bool) error {
+	edit, err := c.settingsEdit(ctx, force)
+	if err != nil {
+		return err
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/theme", nil, map[string]string{"theme": slug}, nil, edit); err != nil {
+		return err
+	}
+	return nil
 }
 
-func (c *clientAPI) UpdateChatSettings(ctx context.Context, maxMessages, dailyLimit int) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/chat", nil, map[string]int{
+func (c *clientAPI) UpdateChatSettings(ctx context.Context, maxMessages, dailyLimit int, force ...bool) error {
+	edit, err := c.settingsEdit(ctx, force)
+	if err != nil {
+		return err
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/chat", nil, map[string]int{
 		"chat_max_messages": maxMessages, "chat_daily_limit": dailyLimit,
-	}, nil)
+	}, nil, edit); err != nil {
+		return err
+	}
+	return nil
 }
 
-func (c *clientAPI) UpdateFeature(ctx context.Context, payload map[string]interface{}) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/features/update", nil, payload, nil)
+func (c *clientAPI) UpdateFeature(ctx context.Context, payload map[string]interface{}, force ...bool) error {
+	edit, err := c.settingsEdit(ctx, force)
+	if err != nil {
+		return err
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/features/update", nil, payload, nil, edit); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (c *clientAPI) ResetFeatureQuota(ctx context.Context, feature string) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/features/reset-quota", nil, map[string]string{"feature": feature}, nil)
 }
 
-func (c *clientAPI) UpdatePagePassword(ctx context.Context, password string) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/security/page-password", nil, map[string]string{"password": password}, nil)
+func (c *clientAPI) UpdatePagePassword(ctx context.Context, password string, force ...bool) error {
+	edit, err := c.settingsEdit(ctx, force)
+	if err != nil {
+		return err
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/security/page-password", nil, map[string]string{"password": password}, nil, edit); err != nil {
+		return err
+	}
+	return nil
 }
 
-func (c *clientAPI) UpdateAskPassword(ctx context.Context, password string) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/security/ask-password", nil, map[string]string{"password": password}, nil)
+func (c *clientAPI) UpdateAskPassword(ctx context.Context, password string, force ...bool) error {
+	edit, err := c.settingsEdit(ctx, force)
+	if err != nil {
+		return err
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/security/ask-password", nil, map[string]string{"password": password}, nil, edit); err != nil {
+		return err
+	}
+	return nil
 }
 
-func (c *clientAPI) UpdateHarassment(ctx context.Context, registerOnly bool) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/security/harassment", nil, map[string]bool{"register_only": registerOnly}, nil)
+func (c *clientAPI) UpdateHarassment(ctx context.Context, registerOnly bool, force ...bool) error {
+	edit, err := c.settingsEdit(ctx, force)
+	if err != nil {
+		return err
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/security/harassment", nil, map[string]bool{"register_only": registerOnly}, nil, edit); err != nil {
+		return err
+	}
+	return nil
 }
 
-func (c *clientAPI) UpdateBlockWords(ctx context.Context, words string) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/security/block-words", nil, map[string]string{"block_words": words}, nil)
+func (c *clientAPI) UpdateBlockWords(ctx context.Context, words string, force ...bool) error {
+	edit, err := c.settingsEdit(ctx, force)
+	if err != nil {
+		return err
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/security/block-words", nil, map[string]string{"block_words": words}, nil, edit); err != nil {
+		return err
+	}
+	return nil
 }
 
-func (c *clientAPI) UpdateModerationStrictness(ctx context.Context, strictness string) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/security/moderation-strictness", nil, map[string]string{"strictness": strictness}, nil)
+func (c *clientAPI) UpdateModerationStrictness(ctx context.Context, strictness string, force ...bool) error {
+	edit, err := c.settingsEdit(ctx, force)
+	if err != nil {
+		return err
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/security/moderation-strictness", nil, map[string]string{"strictness": strictness}, nil, edit); err != nil {
+		return err
+	}
+	return nil
 }
 
-func (c *clientAPI) UpdateTags(ctx context.Context, tags string, showInHome bool) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/tags", nil, map[string]interface{}{"tags": tags, "show_in_home": showInHome}, nil)
+func (c *clientAPI) UpdateTags(ctx context.Context, tags string, showInHome bool, force ...bool) error {
+	edit, err := c.settingsEdit(ctx, force)
+	if err != nil {
+		return err
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/client/settings/tags", nil, map[string]interface{}{"tags": tags, "show_in_home": showInHome}, nil, edit); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (c *clientAPI) ListClientKeys(ctx context.Context) (*clientKeysResponse, error) {
@@ -849,6 +1233,7 @@ type clientVoteFormField struct {
 }
 
 type clientVoteDetail struct {
+	Revision      string                `json:"revision"`
 	Vote          clientVoteSummary     `json:"vote"`
 	Options       []clientVoteOption    `json:"options"`
 	FormFields    []clientVoteFormField `json:"form_fields"`
@@ -915,6 +1300,7 @@ func (c *clientAPI) GetVote(ctx context.Context, id uint) (*clientVoteDetail, er
 		return nil, err
 	}
 	normalizeVoteDetail(&out)
+	c.rememberRevision(fmt.Sprintf("vote:%d", out.Vote.ID), out.Revision)
 	return &out, nil
 }
 
@@ -933,27 +1319,44 @@ func normalizeVoteDetail(d *clientVoteDetail) {
 func (c *clientAPI) CreateVote(ctx context.Context, payload clientVotePayload) (*clientVoteDetail, error) {
 	var out clientVoteDetail
 	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/client/votes", nil, payload, &out); err != nil {
-		return nil, err
+		return voteDetailFromDraftError(err, 0)
 	}
 	normalizeVoteDetail(&out)
+	if out.Vote.ID != 0 {
+		c.rememberRevision(fmt.Sprintf("vote:%d", out.Vote.ID), out.Revision)
+	}
 	return &out, nil
 }
 
-func (c *clientAPI) UpdateVote(ctx context.Context, id uint, payload clientVotePayload) (*clientVoteDetail, error) {
+func (c *clientAPI) UpdateVote(ctx context.Context, id uint, payload clientVotePayload, force ...bool) (*clientVoteDetail, error) {
 	var out clientVoteDetail
-	if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/v1/client/votes/%d", id), nil, payload, &out); err != nil {
+	rev, err := c.ensureRevision(ctx, fmt.Sprintf("vote:%d", id), func(ctx context.Context) error {
+		_, err := c.GetVote(ctx, id)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
+	if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/v1/client/votes/%d", id), nil, payload, &out, editRequest{revision: rev, force: editForce(force)}); err != nil {
+		return voteDetailFromDraftError(err, id)
+	}
 	normalizeVoteDetail(&out)
+	if out.Vote.ID == 0 {
+		out.Vote.ID = id
+	}
+	c.rememberRevision(fmt.Sprintf("vote:%d", out.Vote.ID), out.Revision)
 	return &out, nil
 }
 
 func (c *clientAPI) PublishVote(ctx context.Context, id uint) (*clientVoteDetail, error) {
 	var out clientVoteDetail
 	if err := c.doAction(ctx, fmt.Sprintf("/api/v1/client/votes/%d/publish", id), &out); err != nil {
-		return nil, err
+		return voteDetailFromDraftError(err, id)
 	}
 	normalizeVoteDetail(&out)
+	if out.Vote.ID != 0 {
+		c.rememberRevision(fmt.Sprintf("vote:%d", out.Vote.ID), out.Revision)
+	}
 	return &out, nil
 }
 
@@ -963,6 +1366,9 @@ func (c *clientAPI) CloseVote(ctx context.Context, id uint) (*clientVoteDetail, 
 		return nil, err
 	}
 	normalizeVoteDetail(&out)
+	if out.Vote.ID != 0 {
+		c.rememberRevision(fmt.Sprintf("vote:%d", out.Vote.ID), out.Revision)
+	}
 	return &out, nil
 }
 
@@ -989,10 +1395,14 @@ func (c *clientAPI) VoteExportCSV(ctx context.Context, id uint) ([]byte, error) 
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "text/csv")
 	setClientHeaders(req)
-	resp, err := c.hc.Do(req)
+	resp, err := c.doGETWithRateLimitRetry(ctx, req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, errors.New("请求超时，请稍后重试")
+		}
+		var rl *rateLimitRetryError
+		if errors.As(err, &rl) {
+			return nil, rl
 		}
 		return nil, errors.New("网络不可用或站点无法访问")
 	}
@@ -1005,7 +1415,15 @@ func (c *clientAPI) VoteExportCSV(ctx context.Context, id uint) ([]byte, error) 
 		var payload struct {
 			Error string `json:"error"`
 		}
-		if json.Unmarshal(raw, &payload) == nil && strings.TrimSpace(payload.Error) != "" {
+		parsed := json.Unmarshal(raw, &payload) == nil
+		if resp.StatusCode == http.StatusTooManyRequests {
+			msg := rateLimitExhaustedMessage("投票结果 CSV 导出")
+			if parsed && strings.TrimSpace(payload.Error) != "" {
+				msg += "：" + payload.Error
+			}
+			return nil, &apiError{Status: resp.StatusCode, Message: msg}
+		}
+		if parsed && strings.TrimSpace(payload.Error) != "" {
 			return nil, &apiError{Status: resp.StatusCode, Message: payload.Error}
 		}
 		return nil, &apiError{Status: resp.StatusCode, Message: fmt.Sprintf("站点返回 HTTP %d", resp.StatusCode)}

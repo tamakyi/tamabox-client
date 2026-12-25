@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os/exec"
 	"os/user"
@@ -108,6 +109,9 @@ func decodeSecret(raw []byte) ([]byte, error) {
 	}
 	return raw, nil
 }
+
+// secretIsSealed 判断落盘内容是否已是 DPAPI 加密格式；false 表示旧版明文。
+func secretIsSealed(raw []byte) bool { return bytes.HasPrefix(raw, []byte(secretMagic)) }
 
 // restrictFileACL 收紧密钥文件权限：移除继承权限，只保留当前用户完全控制。
 // 失败时静默跳过（例如受限环境没有 icacls），不影响加密写入本身。

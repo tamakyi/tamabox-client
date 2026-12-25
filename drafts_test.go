@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +55,26 @@ func TestDraftStorePersistsEncryptedDrafts(t *testing.T) {
 	}
 	if got := restored.FollowUp(515, 91); got != "追问回答草稿" {
 		t.Fatalf("unrelated draft lost: %q", got)
+	}
+}
+
+func TestDraftsPathSanitizesKeyID(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "client.key")
+	for _, bad := range []string{`..\..\evil`, "../evil", `x\..\y`, "evil/child", "a.b", "", strings.Repeat("x", 65)} {
+		got := draftsPath(keyPath, bad)
+		if filepath.Dir(got) != dir {
+			t.Fatalf("draftsPath(%q) escaped dir: %q", bad, got)
+		}
+		if filepath.Base(got) == "drafts-.dat" {
+			t.Fatalf("empty key id should map to a stable hashed id: %q", got)
+		}
+	}
+	legacy := "a0a4f9b6ba033d53"
+	if got, want := draftsPath(keyPath, legacy), filepath.Join(dir, "drafts-"+legacy+".dat"); got != want {
+		t.Fatalf("safe legacy id changed path: got=%q want=%q", got, want)
+	}
+	if a, b := draftsPath(keyPath, "bad/id"), draftsPath(keyPath, "bad\\id"); a == b {
+		t.Fatalf("distinct unsafe ids collided: %q", a)
 	}
 }

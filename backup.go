@@ -22,6 +22,10 @@ type localBackup struct {
 	Questions  []clientQuestionDetail     `json:"questions"`
 	Chats      []clientConversationDetail `json:"chats"`
 	Votes      []localBackupVote          `json:"votes"`
+	// Incomplete/Missing 标记备份不完整及缺失项；只要有任何缺项，UI 必须明确提示
+	// “不完整/失败”，绝不能显示为成功。旧版本客户端没有这两个字段，可正常读取。
+	Incomplete bool     `json:"incomplete,omitempty"`
+	Missing    []string `json:"missing,omitempty"`
 }
 
 type localBackupVote struct {
@@ -120,6 +124,8 @@ func buildLocalBackup(ctx context.Context, api *clientAPI, server string, profil
 			if item.SubmissionCount > 0 {
 				if csv, err := api.VoteExportCSV(ctx, item.ID); err != nil {
 					bv.ResultsError = err.Error()
+					b.Incomplete = true
+					b.Missing = append(b.Missing, fmt.Sprintf("投票 #%d「%s」的结果 CSV：%s", item.ID, item.Title, err.Error()))
 				} else {
 					bv.ResultsCSV = string(csv)
 				}

@@ -11,6 +11,9 @@ func encodeSecret(plain []byte) ([]byte, error) { return plain, nil }
 
 func decodeSecret(raw []byte) ([]byte, error) { return raw, nil }
 
+// 非 Windows 不启用 DPAPI（正式构建目标为 Windows），无需迁移。
+func secretIsSealed([]byte) bool { return true }
+
 func restrictFileACL(path string) {}
 
 func openExternalURL(raw string) error { return errors.New("not supported") }

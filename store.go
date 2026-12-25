@@ -136,7 +136,19 @@ func loadProfileStore(path string) (*profileStoreFile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("无法解密本地密钥文件：%w", err)
 	}
-	return parseStoreBytes(plain)
+	ps, err := parseStoreBytes(plain)
+	if err != nil {
+		return nil, err
+	}
+	// 旧版明文 JSON 在 Windows 上首次成功加载后自动单向迁移为 DPAPI 加密 +
+	// 当前用户 ACL。先解析成功再原子写入；迁移失败时保留旧文件与内存结果，
+	// 下次启动继续尝试，绝不丢密钥。迁移后不回写/不保留明文备份。
+	if !secretIsSealed(raw) {
+		if saveErr := saveProfileStore(path, ps); saveErr != nil {
+			fmt.Fprintf(os.Stderr, "旧明文客户端密钥自动迁移失败，本次使用内存中的配置继续运行：%v\n", saveErr)
+		}
+	}
+	return ps, nil
 }
 
 func saveProfileStore(path string, ps *profileStoreFile) error {

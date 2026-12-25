@@ -125,6 +125,17 @@ func formatUpdateNotice(st *clientVersionStatus) (title, message, target string)
 	return title, message, target
 }
 
+// updateCanAutoApply 判断该更新是否具备自动下载/替换的完整条件：有下载地址，且校验文件
+// 地址来自可信直连来源（原始同源或 GitHub 官方，绝不经镜像）。不满足时只能引导用户到
+// GitHub Releases 手动下载，不能把无校验的更新显示为可自动更新。
+func updateCanAutoApply(st *clientVersionStatus) bool {
+	if st == nil || safeDownloadURL(st.DownloadURL) == "" {
+		return false
+	}
+	_, err := trustedChecksumURL(st.ChecksumURL, st.DownloadURL)
+	return err == nil
+}
+
 // startStartupUpdateCheck 启动后延迟检查一次当前站点版本；同一站点同一版本只提醒一次。
 func (u *updateChecker) StartStartupCheck(keyPath string) {
 	go func() {
@@ -152,7 +163,7 @@ func (u *updateChecker) StartStartupCheck(keyPath string) {
 			return
 		}
 		title, message, target := formatUpdateNotice(st)
-		if target != "" && desktopUpdates.Available() &&
+		if target != "" && updateCanAutoApply(st) && desktopUpdates.Available() &&
 			desktopUpdates.Prepare(updateSpec{Version: st.Latest, DownloadURL: st.DownloadURL, ChecksumURL: st.ChecksumURL}) {
 			target = desktopUpdates.PageURL()
 		}
@@ -342,7 +353,7 @@ func (u *updateChecker) offerUpdate(owner uintptr, text string, st *clientVersio
 		showMessageBoxFor(owner, appTitle, text+"\n\n请联系站点管理员获取新版本。")
 		return
 	}
-	if desktopUpdates.Available() {
+	if desktopUpdates.Available() && updateCanAutoApply(st) {
 		if !confirmMessageBoxFor(owner, appTitle, text+"\n\n是否立即下载并自动更新？") {
 			return
 		}

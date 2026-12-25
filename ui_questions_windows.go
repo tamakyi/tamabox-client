@@ -1564,12 +1564,16 @@ func (q *questionPage) submitAnswer() {
 	}
 	id := q.currentID
 	imagePath := q.answerImagePath
+	q.sendAnswer(id, answer, imagePath, false)
+}
+
+func (q *questionPage) sendAnswer(id uint, answer, imagePath string, force bool) {
 	q.answerBtn.SetEnabled(false)
 	q.app.setStatus("正在发布回答…")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		msg, d, err := q.app.api.AnswerQuestion(ctx, id, answer, imagePath)
+		msg, d, err := q.app.api.AnswerQuestion(ctx, id, answer, imagePath, force)
 		q.app.runOnUI(func() {
 			if q.app.closed.Load() {
 				return
@@ -1578,6 +1582,18 @@ func (q *questionPage) submitAnswer() {
 			if err != nil {
 				if errors.Is(err, errClientKeyInvalid) {
 					q.app.handleKeyInvalid()
+					return
+				}
+				if isEditConflict(err) {
+					if confirmMessageBox(appTitle, "这道提问的回答已在其他设备更新。\n\n是：用我刚才编辑的内容明确覆盖；\n否：放弃本次编辑并加载最新回答。") {
+						q.sendAnswer(id, answer, imagePath, true)
+						return
+					}
+					q.answerComposing = false
+					q.clearAnswerDraft(id)
+					q.clearImage()
+					q.loadDetail(id)
+					q.app.setStatus("已加载其他设备的最新回答")
 					return
 				}
 				showMessageBox(appTitle, "发布回答失败："+err.Error())
@@ -1679,12 +1695,16 @@ func (q *questionPage) submitFollowUpAnswer() {
 	}
 	questionID := q.currentID
 	followUpID := q.selectedFollowUpID
+	q.sendFollowUpAnswer(questionID, followUpID, answer, false)
+}
+
+func (q *questionPage) sendFollowUpAnswer(questionID, followUpID uint, answer string, force bool) {
 	q.followUpAnswerBtn.SetEnabled(false)
 	q.app.setStatus("正在发布追问回答…")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		msg, d, err := q.app.api.AnswerFollowUp(ctx, questionID, followUpID, answer)
+		msg, d, err := q.app.api.AnswerFollowUp(ctx, questionID, followUpID, answer, force)
 		q.app.runOnUI(func() {
 			if q.app.closed.Load() {
 				return
@@ -1693,6 +1713,16 @@ func (q *questionPage) submitFollowUpAnswer() {
 				q.followUpAnswerBtn.SetEnabled(true)
 				if errors.Is(err, errClientKeyInvalid) {
 					q.app.handleKeyInvalid()
+					return
+				}
+				if isEditConflict(err) {
+					if confirmMessageBox(appTitle, "这条追问的回答已在其他设备更新。\n\n是：用我刚才编辑的内容明确覆盖；\n否：放弃本次编辑并加载最新回答。") {
+						q.sendFollowUpAnswer(questionID, followUpID, answer, true)
+						return
+					}
+					q.clearFollowUpDraft(questionID, followUpID)
+					q.loadDetail(questionID)
+					q.app.setStatus("已加载其他设备的最新追问回答")
 					return
 				}
 				showMessageBox(appTitle, "发布追问回答失败："+err.Error())

@@ -566,6 +566,14 @@ func (v *votesPage) publishSelected() {
 					v.app.handleKeyInvalid()
 					return
 				}
+				var draftErr *voteDraftSavedError
+				if errors.As(err, &draftErr) {
+					v.loadFirstPage()
+					v.loadDetail(id)
+					showMessageBox(appTitle, "草稿已保存，但发布校验未通过：\n"+draftErr.Error()+"\n\n请修改草稿后重新发布。")
+					v.app.setStatus("投票已保存为草稿（发布校验未通过）")
+					return
+				}
 				showMessageBox(appTitle, "发布投票失败："+err.Error())
 				v.app.setStatus("发布投票失败")
 				return
@@ -1450,53 +1458,85 @@ func (v *votesPage) showEditor(d *clientVoteDetail) {
 		payload.StartAt = stringPtr(strings.TrimSpace(startEdit.Text()))
 		payload.EndAt = stringPtr(strings.TrimSpace(endEdit.Text()))
 
-		saveBtn.SetEnabled(false)
-		publishBtn.SetEnabled(false)
-		_ = statusLabel.SetText("正在保存…")
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-			defer cancel()
-			var out *clientVoteDetail
-			var err error
-			if editing {
-				out, err = v.app.api.UpdateVote(ctx, d.Vote.ID, payload)
-			} else {
-				out, err = v.app.api.CreateVote(ctx, payload)
-			}
-			v.app.runOnUI(func() {
-				if v.app.closed.Load() {
-					return
+		var sendVote func(force bool)
+		sendVote = func(force bool) {
+			saveBtn.SetEnabled(false)
+			publishBtn.SetEnabled(false)
+			_ = statusLabel.SetText("正在保存…")
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+				defer cancel()
+				var out *clientVoteDetail
+				var err error
+				if editing {
+					out, err = v.app.api.UpdateVote(ctx, d.Vote.ID, payload, force)
+				} else {
+					out, err = v.app.api.CreateVote(ctx, payload)
 				}
-				if !locked {
-					saveBtn.SetEnabled(true)
-					publishBtn.SetEnabled(true)
-				}
-				if err != nil {
-					if errors.Is(err, errClientKeyInvalid) {
-						dlg.Close(0)
-						v.app.handleKeyInvalid()
+				v.app.runOnUI(func() {
+					if v.app.closed.Load() {
 						return
 					}
-					_ = statusLabel.SetText("保存失败")
-					showMessageBox(appTitle, "保存投票失败："+err.Error())
-					return
-				}
-				dlg.Close(0)
-				if out != nil {
-					v.applyDetail(out)
-				}
-				v.loadFirstPage()
-				if action == "publish" && out != nil && out.Vote.Status == "draft" {
-					showMessageBox(appTitle, "投票已保存为草稿，但发布校验未通过；请编辑后重试。")
-				} else if action == "publish" {
-					v.app.setStatus("投票已发布")
-				} else if editing {
-					v.app.setStatus("投票已更新")
-				} else {
-					v.app.setStatus("投票已保存为草稿")
-				}
-			})
-		}()
+					if !locked {
+						saveBtn.SetEnabled(true)
+						publishBtn.SetEnabled(true)
+					}
+					if err != nil {
+						if errors.Is(err, errClientKeyInvalid) {
+							dlg.Close(0)
+							v.app.handleKeyInvalid()
+							return
+						}
+						if editing && isEditConflict(err) {
+							if confirmMessageBox(appTitle, "这条投票已在其他设备更新。\n\n是：用我刚才的编辑内容明确覆盖；\n否：放弃本次编辑并加载最新投票内容。") {
+								sendVote(true)
+								return
+							}
+							dlg.Close(0)
+							v.loadDetail(d.Vote.ID)
+							v.app.setStatus("已加载其他设备的最新投票内容")
+							return
+						}
+						var draftErr *voteDraftSavedError
+						if errors.As(err, &draftErr) {
+							// 服务端在 400/403 中明确返回 draft_saved:true：草稿已经落库（更新场景沿用原 ID），
+							// 关闭编辑框并转为草稿态，避免用户再点“保存并发布”重复创建草稿。
+							dlg.Close(0)
+							v.loadFirstPage()
+							if out != nil && out.Vote.ID != 0 {
+								v.loadDetail(out.Vote.ID)
+							}
+							if action == "publish" {
+								v.app.setStatus("投票已保存为草稿（发布校验未通过）")
+								showMessageBox(appTitle, "草稿已保存，但发布校验未通过：\n"+draftErr.Error()+"\n\n请关闭后在草稿中找到该投票，修改后重新发布，不要重复新建。")
+							} else {
+								v.app.setStatus("投票已保存为草稿")
+								showMessageBox(appTitle, "草稿已保存，但服务器返回了错误：\n"+draftErr.Error())
+							}
+							return
+						}
+						_ = statusLabel.SetText("保存失败")
+						showMessageBox(appTitle, "保存投票失败："+err.Error())
+						return
+					}
+					dlg.Close(0)
+					if out != nil {
+						v.applyDetail(out)
+					}
+					v.loadFirstPage()
+					if action == "publish" && out != nil && out.Vote.Status == "draft" {
+						showMessageBox(appTitle, "投票已保存为草稿，但发布校验未通过；请编辑后重试。")
+					} else if action == "publish" {
+						v.app.setStatus("投票已发布")
+					} else if editing {
+						v.app.setStatus("投票已更新")
+					} else {
+						v.app.setStatus("投票已保存为草稿")
+					}
+				})
+			}()
+		}
+		sendVote(false)
 	}
 	saveBtn.Clicked().Attach(func() { submit("draft") })
 	publishBtn.Clicked().Attach(func() { submit("publish") })

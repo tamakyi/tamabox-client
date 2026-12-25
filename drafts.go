@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -26,8 +28,28 @@ type draftStore struct {
 	data draftData
 }
 
+// safeDraftKeyID 把来自 .tbkey/服务端的 keyID 限制为单个安全文件名分量。
+// 正常 profile id 只含字母数字下划线连字符，保持原样以兼容已有草稿文件；
+// 其他值（路径分隔符、..、点号、超长串等）映射为稳定 SHA-256 前缀。
+func safeDraftKeyID(keyID string) string {
+	safe := keyID != "" && len(keyID) <= 64
+	if safe {
+		for _, r := range keyID {
+			if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+				safe = false
+				break
+			}
+		}
+	}
+	if safe {
+		return keyID
+	}
+	sum := sha256.Sum256([]byte(keyID))
+	return "hashed-" + hex.EncodeToString(sum[:8])
+}
+
 func draftsPath(keyPath, keyID string) string {
-	return filepath.Join(filepath.Dir(keyPath), "drafts-"+keyID+".dat")
+	return filepath.Join(filepath.Dir(keyPath), "drafts-"+safeDraftKeyID(keyID)+".dat")
 }
 
 func newDraftStore(path string) *draftStore {

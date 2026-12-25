@@ -710,7 +710,7 @@ func TestEvalWindowsClient(t *testing.T) {
 
 func (s *evalSuite) testVersionAndUpdate(t *testing.T) {
 	ctx := s.ctx
-	s.check("env.client_version", currentClientVersion() == "1.0.5.4", "clientVersion=%q", clientVersion)
+	s.check("env.client_version", currentClientVersion() == "1.0.5.5", "clientVersion=%q", clientVersion)
 
 	// 站点版本接口
 	info, err := fetchServerVersion(ctx, s.base)
@@ -731,7 +731,7 @@ func (s *evalSuite) testVersionAndUpdate(t *testing.T) {
 	githubLatestReleaseURL = ghFail.URL
 	ghStatus, err := fetchVersionStatus(ctx, s.base)
 	if s.expectOK("version.status_github_fail", err) && ghStatus != nil {
-		s.check("version.fallback_server_update_available", ghStatus.UpdateAvailable && ghStatus.Latest == "1.2.0" && ghStatus.Min == "1.0.0" && ghStatus.Current == "1.0.0" && !ghStatus.Unsupported,
+		s.check("version.fallback_server_update_available", ghStatus.UpdateAvailable && ghStatus.Latest == "1.2.0" && ghStatus.Min == "1.0.0" && ghStatus.Current == "1.0.5.5" && !ghStatus.Unsupported,
 			"status=%+v", *ghStatus)
 		s.check("version.fallback_server_download_url", strings.Contains(ghStatus.DownloadURL, "github.com/tamakyi/tamabox-client"), "url=%q", ghStatus.DownloadURL)
 	}
@@ -1789,7 +1789,14 @@ func (s *evalSuite) testNotifications(t *testing.T) {
 
 	// 1. SSE 直连：建立流后触发新提问，应收到事件且 ID/摘要正确
 	streamCtx, cancel := context.WithCancel(ctx)
-	resp, err := openNotificationStream(streamCtx, s.base, api.token, 0)
+	// 显式 Last-Event-ID: 0 现在表示「空基线，请补发所有更新」；直接流测试先用
+	// 一次基线读取当前最新 ID，避免把建流前的历史提问当成新通知读出来。
+	sseBaseline, baselineErr := pollClientNotifications(ctx, s.base, api.token, nil)
+	sseLastID := uint(0)
+	if baselineErr == nil && sseBaseline != nil {
+		sseLastID = sseBaseline.LatestID
+	}
+	resp, err := openNotificationStream(streamCtx, s.base, api.token, sseLastID)
 	if !s.expectOK("notify.sse_open", err) || resp == nil {
 		cancel()
 		t.Fatalf("无法建立 SSE 连接，后续通知用例跳过：%v", err)

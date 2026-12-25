@@ -188,9 +188,11 @@ func TestOpenNotificationStreamSendsTokenInHeader(t *testing.T) {
 	}
 }
 
-func TestOpenNotificationStreamLastIDZeroOmitted(t *testing.T) {
+func TestOpenNotificationStreamSendsExplicitZeroBaseline(t *testing.T) {
+	var got string
 	var present bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Last-Event-ID")
 		_, present = r.Header["Last-Event-Id"]
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -200,8 +202,8 @@ func TestOpenNotificationStreamLastIDZeroOmitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if present {
-		t.Fatal("lastID=0 不应发送 Last-Event-ID（服务端不补发历史）")
+	if !present || got != "0" {
+		t.Fatalf("lastID=0 must send explicit Last-Event-ID: 0 to avoid losing the first question, got %q (present=%v)", got, present)
 	}
 }
 
