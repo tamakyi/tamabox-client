@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -400,11 +399,13 @@ func (c *clientAPI) doMultipart(ctx context.Context, method, path string, fields
 		}
 	}
 	if fileField != "" && filePath != "" {
-		f, err := os.Open(filePath)
+		uploadPath, uploadName, cleanup := prepareUploadImage(filePath)
+		defer cleanup()
+		f, err := os.Open(uploadPath)
 		if err != nil {
 			return errors.New("无法读取选择的图片：" + err.Error())
 		}
-		part, err := mw.CreateFormFile(fileField, filepath.Base(filePath))
+		part, err := mw.CreateFormFile(fileField, uploadName)
 		if err != nil {
 			_ = f.Close()
 			return errors.New("请求数据编码失败")

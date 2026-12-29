@@ -710,7 +710,7 @@ func TestEvalWindowsClient(t *testing.T) {
 
 func (s *evalSuite) testVersionAndUpdate(t *testing.T) {
 	ctx := s.ctx
-	s.check("env.client_version", currentClientVersion() == "1.0.5.5", "clientVersion=%q", clientVersion)
+	s.check("env.client_version", currentClientVersion() == "1.0.5.6", "clientVersion=%q", clientVersion)
 
 	// 站点版本接口
 	info, err := fetchServerVersion(ctx, s.base)
@@ -731,7 +731,7 @@ func (s *evalSuite) testVersionAndUpdate(t *testing.T) {
 	githubLatestReleaseURL = ghFail.URL
 	ghStatus, err := fetchVersionStatus(ctx, s.base)
 	if s.expectOK("version.status_github_fail", err) && ghStatus != nil {
-		s.check("version.fallback_server_update_available", ghStatus.UpdateAvailable && ghStatus.Latest == "1.2.0" && ghStatus.Min == "1.0.0" && ghStatus.Current == "1.0.5.5" && !ghStatus.Unsupported,
+		s.check("version.fallback_server_update_available", ghStatus.UpdateAvailable && ghStatus.Latest == "1.2.0" && ghStatus.Min == "1.0.0" && ghStatus.Current == "1.0.5.6" && !ghStatus.Unsupported,
 			"status=%+v", *ghStatus)
 		s.check("version.fallback_server_download_url", strings.Contains(ghStatus.DownloadURL, "github.com/tamakyi/tamabox-client"), "url=%q", ghStatus.DownloadURL)
 	}
