@@ -423,9 +423,9 @@ func (q *questionPage) page() declarative.Composite {
 								Children: []declarative.Widget{
 									declarative.Label{Text: "▌", Font: uiSectionFont, TextColor: uiColAccent},
 									declarative.Label{AssignTo: &q.questionTitle, Text: "提问", Font: uiSectionFont},
-									declarative.Label{AssignTo: &q.askImagesLabel, Text: "", Font: uiSmallFont},
+									declarative.Label{AssignTo: &q.askImagesLabel, Text: "", Font: uiSmallFont, Visible: false},
 									declarative.HSpacer{},
-									declarative.PushButton{AssignTo: &q.openAskImagesBtn, Text: "在浏览器打开", MinSize: declarative.Size{Height: 26}},
+									declarative.PushButton{AssignTo: &q.openAskImagesBtn, Text: "在浏览器打开", Visible: false, MinSize: declarative.Size{Height: 26}},
 									declarative.PushButton{AssignTo: &q.copyQuestionBtn, Text: "复制", MinSize: declarative.Size{Height: 26}},
 								},
 							},
@@ -442,10 +442,10 @@ func (q *questionPage) page() declarative.Composite {
 											declarative.Label{Text: "▌", Font: uiSectionFont, TextColor: uiColSuccess},
 											declarative.Label{AssignTo: &q.answerTitle, Text: "回答", Font: uiSectionFont},
 											declarative.Label{AssignTo: &q.answerHint, Text: "", Font: uiSmallFont},
-											declarative.Label{AssignTo: &q.answerImagesLabel, Text: "", Font: uiSmallFont},
-											declarative.PushButton{AssignTo: &q.openAnswerImagesBtn, Text: "在浏览器打开", MinSize: declarative.Size{Height: 26}},
-											declarative.PushButton{AssignTo: &q.copyAnswerBtn, Text: "复制", MinSize: declarative.Size{Height: 26}},
+											declarative.Label{AssignTo: &q.answerImagesLabel, Text: "", Font: uiSmallFont, Visible: false},
 											declarative.HSpacer{},
+											declarative.PushButton{AssignTo: &q.openAnswerImagesBtn, Text: "在浏览器打开", Visible: false, MinSize: declarative.Size{Height: 26}},
+											declarative.PushButton{AssignTo: &q.copyAnswerBtn, Text: "复制", MinSize: declarative.Size{Height: 26}},
 										},
 									},
 									answerCardWidget,
@@ -800,11 +800,16 @@ func (q *questionPage) refreshAnswerPanel() {
 	}
 	if hasDetail && len(d.AnswerImages) > 0 {
 		_ = q.answerImagesLabel.SetText(fmt.Sprintf("回答图片 %d 张", len(d.AnswerImages)))
+		q.answerImagesLabel.SetVisible(true)
 		q.openAnswerImagesBtn.SetVisible(true)
 		q.openAnswerImagesBtn.SetEnabled(true)
 	} else {
 		_ = q.answerImagesLabel.SetText("")
+		// 清空文本后必须隐藏标签：walk 不会因 SetText("") 重新布局，
+		// 残留的空标签会压在右侧按钮上，挡掉点击并抹掉按钮文字。
+		q.answerImagesLabel.SetVisible(false)
 		q.openAnswerImagesBtn.SetVisible(false)
+		q.openAnswerImagesBtn.SetEnabled(false)
 	}
 	q.refreshReadingSizing()
 }
@@ -1368,11 +1373,13 @@ func (q *questionPage) applyDetail(d *clientQuestionDetail) {
 	q.answerImagesStrip.SetURLs(d.AnswerImages)
 	if len(d.AskImages) > 0 {
 		_ = q.askImagesLabel.SetText(fmt.Sprintf("图片 %d 张", len(d.AskImages)))
+		q.askImagesLabel.SetVisible(true)
 		q.openAskImagesBtn.SetVisible(true)
 		q.openAskImagesBtn.SetEnabled(true)
 		q.askImagesStrip.cw.SetVisible(true)
 	} else {
 		_ = q.askImagesLabel.SetText("")
+		q.askImagesLabel.SetVisible(false)
 		q.openAskImagesBtn.SetVisible(false)
 		q.openAskImagesBtn.SetEnabled(false)
 		q.askImagesStrip.cw.SetVisible(false)
@@ -1469,8 +1476,13 @@ func (q *questionPage) clearDetail(msg string) {
 	q.answerView.SetText("")
 	_ = q.answerEdit.SetText("")
 	_ = q.askImagesLabel.SetText("")
+	q.askImagesLabel.SetVisible(false)
 	q.openAskImagesBtn.SetVisible(false)
 	q.openAskImagesBtn.SetEnabled(false)
+	_ = q.answerImagesLabel.SetText("")
+	q.answerImagesLabel.SetVisible(false)
+	q.openAnswerImagesBtn.SetVisible(false)
+	q.openAnswerImagesBtn.SetEnabled(false)
 	q.askImagesStrip.cw.SetVisible(false)
 	q.answerImagesStrip.cw.SetVisible(false)
 	q.askImagesStrip.SetURLs(nil)

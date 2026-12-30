@@ -601,24 +601,9 @@ func (app *mainApp) requestExitLoop(reason int) {
 	_ = app.win.Close()
 }
 
-// handleCloseRequest 处理主窗口关闭按钮：按已保存的偏好直接执行，否则询问
-// 最小化到任务栏还是关闭程序，并允许记住选择。
+// handleCloseRequest 处理主窗口关闭按钮：遵循系统惯例直接退出程序，
+// 不再驻留在任务栏或托盘；需要后台驻留时由托盘菜单「隐藏到托盘」负责。
 func (app *mainApp) handleCloseRequest(hwnd uintptr, keyPath string) {
-	action := normalizeCloseAction(loadCloseConfig(keyPath).Action)
-	if action == "" {
-		choice, remember := promptCloseAction(hwnd)
-		action = normalizeCloseAction(choice)
-		if action == "" {
-			return
-		}
-		if remember {
-			_ = saveCloseConfig(keyPath, closeConfig{Action: action})
-		}
-	}
-	if action == closeActionMinimize {
-		minimizeWindowToTaskbar(hwnd)
-		return
-	}
 	maybeOfferDesktopShortcut(keyPath, hwnd)
 	app.requestExitLoop(mainExitQuit)
 }
